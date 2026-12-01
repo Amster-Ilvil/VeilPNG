@@ -14,3 +14,12 @@ export function verifiedFrameResize(points,total,aw,ah,bw,bh){
 export function frameMatrix(sw,sh,tw,th){
  const a=tw/sw,d=th/sh;return [a,0,(a-1)/2,(d-1)/2,0,d];
 }
+
+// Keep the normal similarity path unless a verified anisotropic resize is
+// materially more accurate. No file-format-specific heuristics.
+export function preferFrameResize(similarity,frame,sw,sh,tw,th){
+ if(!frame||!Number.isFinite(similarity?.median)||!Number.isFinite(frame.median))return false;
+ const anisotropy=Math.abs((tw/sw)/(th/sh)-1);
+ return anisotropy>=.005&&frame.inliers>=.8*similarity.inliers&&
+  frame.median<=.7*similarity.median&&similarity.median-frame.median>=.35;
+}

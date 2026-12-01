@@ -6,7 +6,7 @@ import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,r
 import {projectRecord,matchProject,validRole,checkpoint} from "./project.mjs?v=1.0";
 import {registerGray,toPixels,invert,transform,transferMask} from "./registration.mjs?v=1.0.3";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=1.0.3";
-import {verifiedFrameResize,frameMatrix} from "./frame-resize.mjs?v=1.0.3";
+import {verifiedFrameResize,frameMatrix,preferFrameResize} from "./frame-resize.mjs?v=1.0.4";
 import {readPublicZip} from "./zip-read.mjs?v=1.0";
 import {bilingual,opposite,makeLink,linkFor,other,mappedOp,snapshot,applySnapshot,exportPlan,hasMask} from "./bilingual.mjs?v=1.0";
 import {workspaceRecord,restoreLinks,makePrivateBundle,unpackPrivateBundle,roleFromPublicName} from "./workspace.mjs?v=1.0";
@@ -154,6 +154,10 @@ function matchPublic(p,source,b){
    const r=registerImages(c,b,true);
    if(r.frameCandidate){
      const mask=maskFor(c.width,c.height,p.ops);
+     if(r.preferFrame){
+       assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.frameCandidate.matrix);
+       return {...r,...r.frameCandidate,frameVerified:true};
+     }
      try{assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.matrix);}
      catch(e){
        if(e.message!=="遮盖区域超出回传图边界，拒绝恢复")throw e;
@@ -411,7 +415,7 @@ function registerImages(source,target,withFrame=false){
   const a=grayThumbnail(source),b=grayThumbnail(target),{points,...r}=registerGray(a,b,withFrame);
   const evidence=withFrame?verifiedFrameResize(points,r.matches,a.w,a.h,b.w,b.h):null;
   const frameCandidate=evidence?{...evidence,matrix:frameMatrix(source.width,source.height,target.width,target.height),pixelMedian:evidence.median/b.scale}:null;
-  return {...r,matrix:toPixels(r.matrix,a.scale,b.scale),pixelMedian:r.median/b.scale,frameCandidate};
+  return {...r,matrix:toPixels(r.matrix,a.scale,b.scale),pixelMedian:r.median/b.scale,frameCandidate,preferFrame:preferFrameResize(r,evidence,source.width,source.height,target.width,target.height)};
 }
 function clearAlignment(){
   alignment=null;$("registrationPanel").hidden=true;
