@@ -6,7 +6,7 @@ import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,r
 import {projectRecord,matchProject,validRole,checkpoint} from "./project.mjs?v=1.0";
 import {registerGray,toPixels,invert,transform,transferMask} from "./registration.mjs?v=1.0.3";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=1.0.3";
-import {verifiedFrameResize,frameMatrix,preferFrameResize} from "./frame-resize.mjs?v=1.0.4";
+import {verifiedFrameResize,frameMatrix,preferFrameResize} from "./frame-resize.mjs?v=1.0.5";
 import {readPublicZip} from "./zip-read.mjs?v=1.0";
 import {bilingual,opposite,makeLink,linkFor,other,mappedOp,snapshot,applySnapshot,exportPlan,hasMask} from "./bilingual.mjs?v=1.0";
 import {workspaceRecord,restoreLinks,makePrivateBundle,unpackPrivateBundle,roleFromPublicName} from "./workspace.mjs?v=1.0";
