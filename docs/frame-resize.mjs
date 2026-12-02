@@ -1,6 +1,14 @@
 // Validate an origin-preserving whole-frame resize using visible correspondence points.
 // Do not infer translation or cropping from the image dimensions alone.
-export function verifiedFrameResize(points,total,aw,ah,bw,bh){
+// Independent native-pixel corner check for a near-exact similarity fit.
+function nearExactFrame(sim,sw,sh,tw,th){
+ if(!Array.isArray(sim)||sim.length!==4||!sim.every(Number.isFinite)||Math.min(sw,sh,tw,th)<30)return false;
+ const sx=tw/sw,sy=th/sh;
+ if(Math.abs(sx/sy-1)>.005)return false;
+ const [a,b,tx,ty]=sim;
+ return [[0,0],[sw-1,0],[0,sh-1],[sw-1,sh-1]].every(([x,y])=>Math.hypot(a*x-b*y+tx-((x+.5)*sx-.5),b*x+a*y+ty-((y+.5)*sy-.5))<=1.5);
+}
+export function verifiedFrameResize(points,total,aw,ah,bw,bh,geometry){
  if(!Array.isArray(points)||total<40||aw<30||ah<30||bw<30||bh<30)return null;
  const sx=bw/aw,sy=bh/ah;
  if(Math.abs(sx/sy-1)>.04)return null;
@@ -10,8 +18,12 @@ export function verifiedFrameResize(points,total,aw,ah,bw,bh){
  const xs=good.map(p=>p.x),ys=good.map(p=>p.y);
  // The feature detector samples on a 3 px grid. Permit half a grid step
  // at the coverage threshold only for a high-confidence, near-exact frame fit.
- const sampleTolerance=good.length/total>=.85&&ordered[Math.floor(ordered.length*.9)]<=1?1.5:0;
- if(Math.min(...xs)>.15*aw||Math.max(...xs)-Math.min(...xs)<.60*aw||Math.min(...ys)>.15*ah||Math.max(...ys)+sampleTolerance<.85*ah)return null;
+ const high=good.length/total>=.85&&ordered[Math.floor(ordered.length*.9)]<=1;
+ const sampleTolerance=high?1.5:0;
+ if(Math.min(...xs)>.15*aw||Math.max(...xs)-Math.min(...xs)<.60*aw||Math.min(...ys)>.15*ah)return null;
+ if(Math.max(...ys)+sampleTolerance<.85*ah){
+   if(!high||good.length<100||Math.max(...ys)-Math.min(...ys)<.65*ah||!geometry||!nearExactFrame(geometry.matrix,geometry.sw,geometry.sh,geometry.tw,geometry.th))return null;
+ }
  return {inliers:good.length,matches:total,median:ordered[Math.floor(ordered.length*.5)]};
 }
 export function frameMatrix(sw,sh,tw,th){

@@ -6,7 +6,7 @@ import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,r
 import {projectRecord,matchProject,validRole,checkpoint} from "./project.mjs?v=1.0";
 import {registerGray,toPixels,invert,transform,transferMask} from "./registration.mjs?v=1.0.3";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=1.0.3";
-import {verifiedFrameResize,frameMatrix,preferFrameResize} from "./frame-resize.mjs?v=1.0.5";
+import {verifiedFrameResize,frameMatrix,preferFrameResize} from "./frame-resize.mjs?v=1.0.6";
 import {readPublicZip} from "./zip-read.mjs?v=1.0";
 import {bilingual,opposite,makeLink,linkFor,other,mappedOp,snapshot,applySnapshot,exportPlan,hasMask} from "./bilingual.mjs?v=1.0";
 import {workspaceRecord,restoreLinks,makePrivateBundle,unpackPrivateBundle,roleFromPublicName} from "./workspace.mjs?v=1.0";
@@ -413,7 +413,7 @@ function grayThumbnail(source){
 }
 function registerImages(source,target,withFrame=false){
   const a=grayThumbnail(source),b=grayThumbnail(target),{points,...r}=registerGray(a,b,withFrame);
-  const evidence=withFrame?verifiedFrameResize(points,r.matches,a.w,a.h,b.w,b.h):null;
+  const evidence=withFrame?verifiedFrameResize(points,r.matches,a.w,a.h,b.w,b.h,{matrix:toPixels(r.matrix,a.scale,b.scale),sw:source.width,sh:source.height,tw:target.width,th:target.height}):null;
   const frameCandidate=evidence?{...evidence,matrix:frameMatrix(source.width,source.height,target.width,target.height),pixelMedian:evidence.median/b.scale}:null;
   return {...r,matrix:toPixels(r.matrix,a.scale,b.scale),pixelMedian:r.median/b.scale,frameCandidate,preferFrame:preferFrameResize(r,evidence,source.width,source.height,target.width,target.height)};
 }
