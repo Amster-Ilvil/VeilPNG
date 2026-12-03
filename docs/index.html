@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'">
-<meta name="referrer" content="no-referrer"><title>VeilPNG Web · 本地图片遮盖</title><link rel="stylesheet" href="studio.css?v=1.1.0"></head>
+<meta name="referrer" content="no-referrer"><title>VeilPNG Web · 本地图片遮盖</title><link rel="stylesheet" href="studio.css?v=1.1.1"></head>
 <body>
-<header class="top"><a class="brand" href="https://github.com/Amster-Ilvil/VeilPNG" target="_blank" rel="noopener noreferrer"><span class="mark" aria-hidden="true">V</span><strong>VeilPNG</strong><small>1.1.0</small></a>
+<header class="top"><a class="brand" href="https://github.com/Amster-Ilvil/VeilPNG" target="_blank" rel="noopener noreferrer"><span class="mark" aria-hidden="true">V</span><strong>VeilPNG</strong><small>1.1.1</small></a>
 <nav class="tabs" aria-label="工作区"><button id="modeEdit" aria-pressed="true">01　遮盖编辑</button><button id="modeReview" aria-pressed="false">02　回传复核</button></nav>
 <div class="top-actions"><details id="projectAdvanced" class="menu"><summary>项目 ▾</summary><div class="dropdown"><button id="easyOpen">打开私人 ZIP</button><button id="easyResume">恢复浏览器备份</button><button id="easyRecover">打开已有遮盖 ZIP</button><button id="downloadOriginal" disabled>下载原文件</button><hr><label class="check"><input type="checkbox" id="autosave"><span>自动保存（仅私人设备）</span></label><button id="deleteCheckpoint">删除浏览器备份</button><p id="checkpointStatus" class="small" role="status">自动保存默认关闭；建议保存项目记录并保留原图。</p><details><summary>兼容旧工程 / 其他操作</summary><button id="saveProject">保存私人 ZIP</button><button id="openProject">打开私人 ZIP / 旧 JSON</button><button id="recoverMasks">从遮盖 PNG / ZIP 重建选区</button><button id="resumeProject">恢复上次本地项目</button></details></div></details><button id="easySave">保存私人 ZIP</button><span class="privacy">● 本地处理</span></div></header>
 <main class="studio">
