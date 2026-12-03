@@ -27,7 +27,7 @@ let restoredBlob=null,restoredURL=null,returnedURL=null,compareWidth=0;
 let alignment=null,links=[],partnerGeneration=0;
 const current=()=>pages[index];
 const marked=p=>p&&p.ops.length>0;
-function status(t){ui.status.textContent=t==="尚未导入图片"?"":t; $("actionStatus").textContent=t; if(ui.status.textContent)ui.status.scrollTop=0;}
+function status(t){ui.status.textContent=t;$("actionStatus").textContent=t;}
 function controls(){
   const p=current();for(const x of [ui.files,ui.clearAll,ui.tool,ui.radius,ui.shade])x.disabled=busy;
   ui.undo.disabled=busy||!p||!p.ops.length;ui.redo.disabled=busy||!p||!p.redo.length;ui.clearMask.disabled=busy||!p||!p.ops.length;
