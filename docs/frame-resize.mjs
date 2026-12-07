@@ -1,12 +1,12 @@
 // Validate an origin-preserving whole-frame resize using visible correspondence points.
 // Do not infer translation or cropping from the image dimensions alone.
 // Independent native-pixel corner check for a near-exact similarity fit.
-function nearExactFrame(sim,sw,sh,tw,th){
+function nearExactFrame(sim,sw,sh,tw,th,nativeScale=[1,1]){
  if(!Array.isArray(sim)||sim.length!==4||!sim.every(Number.isFinite)||Math.min(sw,sh,tw,th)<30)return false;
  const sx=tw/sw,sy=th/sh;
  if(Math.abs(sx/sy-1)>.005)return false;
  const [a,b,tx,ty]=sim;
- return [[0,0],[sw-1,0],[0,sh-1],[sw-1,sh-1]].every(([x,y])=>Math.hypot(a*x-b*y+tx-((x+.5)*sx-.5),b*x+a*y+ty-((y+.5)*sy-.5))<=1.5);
+ return [[0,0],[sw-1,0],[0,sh-1],[sw-1,sh-1]].every(([x,y])=>Math.hypot((a*x-b*y+tx-((x+.5)*sx-.5))*nativeScale[0],(b*x+a*y+ty-((y+.5)*sy-.5))*nativeScale[1])<=1.5);
 }
 export function verifiedFrameResize(points,total,aw,ah,bw,bh,geometry){
  if(!Array.isArray(points)||total<40||aw<30||ah<30||bw<30||bh<30)return null;
@@ -22,7 +22,7 @@ export function verifiedFrameResize(points,total,aw,ah,bw,bh,geometry){
  const sampleTolerance=high?1.5:0;
  if(Math.min(...xs)>.15*aw||Math.max(...xs)-Math.min(...xs)<.60*aw||Math.min(...ys)>.15*ah)return null;
  if(Math.max(...ys)+sampleTolerance<.85*ah){
-   if(!high||good.length<100||Math.max(...ys)-Math.min(...ys)<.65*ah||!geometry||!nearExactFrame(geometry.matrix,geometry.sw,geometry.sh,geometry.tw,geometry.th))return null;
+   if(!high||good.length<100||Math.max(...ys)-Math.min(...ys)<.65*ah||!geometry||!nearExactFrame(geometry.matrix,geometry.sw,geometry.sh,geometry.tw,geometry.th,geometry.nativeScale))return null;
  }
  return {inliers:good.length,matches:total,median:ordered[Math.floor(ordered.length*.5)]};
 }
@@ -37,4 +37,17 @@ export function preferFrameResize(similarity,frame,sw,sh,tw,th){
  const anisotropy=Math.abs((tw/sw)/(th/sh)-1);
  return anisotropy>=.005&&frame.inliers>=.8*similarity.inliers&&
   frame.median<=.7*similarity.median&&similarity.median-frame.median>=.35;
+}
+
+// Recheck a whole-frame resize in a shared thumbnail coordinate system.
+// Rounding each thumbnail width independently can shift feature locations by
+// several native pixels. Keep the existing coverage and match thresholds;
+// the corner test still measures error in native target pixels.
+export function verifiedNormalizedFrame(reg,w,h,sw,sh,tw,th){
+ if(!reg||Math.abs((tw/sw)/(th/sh)-1)>.005)return null;
+ const evidence=verifiedFrameResize(reg.points,reg.matches,w,h,w,h,{matrix:reg.matrix,sw:w,sh:h,tw:w,th:h,nativeScale:[tw/w,th/h]});
+ if(!evidence)return null;
+ // Require near-exact native corner agreement even when points span the page.
+ if(!nearExactFrame(reg.matrix,w,h,w,h,[tw/w,th/h]))return null;
+ return {...evidence,matrix:frameMatrix(sw,sh,tw,th),pixelMedian:evidence.median*th/h};
 }

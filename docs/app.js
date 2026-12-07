@@ -7,7 +7,7 @@ import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,r
 import {projectRecord,matchProject,validRole,checkpoint} from "./project.mjs?v=1.0";
 import {registerGray,toPixels,invert,transform,transferMask} from "./registration.mjs?v=1.0.3";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=1.0.3";
-import {verifiedFrameResize,frameMatrix,preferFrameResize} from "./frame-resize.mjs?v=1.0.6";
+import {verifiedFrameResize,frameMatrix,preferFrameResize,verifiedNormalizedFrame} from "./frame-resize.mjs?v=1.1.2-frame1";
 import {readPublicZip} from "./zip-read.mjs?v=1.0";
 import {bilingual,opposite,makeLink,linkFor,other,mappedOp,snapshot,applySnapshot,exportPlan,hasMask} from "./bilingual.mjs?v=1.0";
 import {workspaceRecord,restoreLinks,makePrivateBundle,unpackPrivateBundle,roleFromPublicName} from "./workspace.mjs?v=1.0";
@@ -153,18 +153,24 @@ function matchPublic(p,source,b){
      if(total>=64&&good/total>=.90&&texture>=20&&textureGood/texture>=.85)return {matrix:[1,0,0,0],inliers:good,matches:total,pixelMedian:0,gridVerified:true};
    }
    const r=registerImages(c,b,true);
-   if(r.frameCandidate){
-     const mask=maskFor(c.width,c.height,p.ops);
-     if(r.preferFrame){
-       assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.frameCandidate.matrix);
-       return {...r,...r.frameCandidate,frameVerified:true};
+   const mask=maskFor(c.width,c.height,p.ops);
+   if(r.preferFrame){
+     assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.frameCandidate.matrix);
+     return {...r,...r.frameCandidate,frameVerified:true};
+   }
+   try{assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.matrix);}
+   catch(e){
+     if(e.message!=="遮盖区域超出回传图边界，拒绝恢复")throw e;
+     let frame=r.frameCandidate;
+     if(!frame&&Math.abs((b.width/c.width)/(b.height/c.height)-1)<=.005){
+       // Independent feature verification on the same normalized grid; do
+       // not infer a valid map merely from similar aspect ratios.
+       const a=grayThumbnail(c),t=grayThumbnail(b,a.w);
+       try{frame=verifiedNormalizedFrame(registerGray(a,t,true),a.w,a.h,c.width,c.height,b.width,b.height);}catch{}
      }
-     try{assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.matrix);}
-     catch(e){
-       if(e.message!=="遮盖区域超出回传图边界，拒绝恢复")throw e;
-       assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.frameCandidate.matrix);
-       return {...r,...r.frameCandidate,frameVerified:true};
-     }
+     if(!frame)throw e;
+     assertMaskBounds(mask,c.width,c.height,b.width,b.height,frame.matrix);
+     return {...r,...frame,frameVerified:true};
    }
    return r;
  }finally{c.width=c.height=1;}
@@ -402,8 +408,8 @@ $("projectFile").onchange=()=>{const picked=$("projectFile").files[0];$("project
  links=newLinks;pages=staged;await select(0);markDirty();status("工程已恢复，原图哈希通过；已保存的中日配准关系已恢复，请检查后确认。");
 });};
 $("pageRole").onchange=()=>{if(current()){links=links.filter(l=>l.source!==current()&&l.target!==current());current().role=validRole($("pageRole").value);refreshPartner();controls();markDirty();}};
-function grayThumbnail(source){
-  const scale=600/source.height,w=Math.round(source.width*scale);
+function grayThumbnail(source,sharedWidth){
+  const scale=600/source.height,w=sharedWidth??Math.round(source.width*scale);
   if(w>1600||w<30)throw Error("图片比例超出自动配准范围");
   const c=document.createElement("canvas");c.width=w;c.height=600;
   const x=c.getContext("2d",{alpha:false,willReadFrequently:true});
