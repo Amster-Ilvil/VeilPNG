@@ -1,4 +1,4 @@
-import {showWorkspace} from "./studio.mjs?v=web-audit-03";
+import {showWorkspace} from "./studio.mjs?v=1.5-workbench";
 import {snapshotFile,snapshotInputs,readableError} from "./local-file.mjs?v=1.0";
 import {exportFilename} from "./naming.mjs?v=1.0";
 import {maskFor,redactRGBA,zipStore} from "./core.mjs?v=web-audit-04";
@@ -34,8 +34,15 @@ function controls(){
   ui.undo.disabled=busy||!p||!p.ops.length;ui.redo.disabled=busy||!p||!p.redo.length;ui.clearMask.disabled=busy||!p||!p.ops.length;
   ui.exportOne.disabled=busy||!p||count===0||bilingual(p);ui.exportAll.disabled=busy||!pages.some(marked);
   syncReturnControls();syncProjectControls();syncEasyControls();syncDualControls();
+  const currentLabel=p?"第 "+(index+1)+" / "+pages.length+" 页 · "+p.file.name:"选择页面 · 尚未导入";
+  $("page-current").textContent=currentLabel;$("page-current").title=currentLabel;
   ui.queue.replaceChildren();
-  pages.forEach((q,i)=>{const li=document.createElement("li"),b=document.createElement("button");b.type="button";b.title=q.file.name;b.textContent=(pairIsApproved(q)?"✓ ":pairIsCurrent(q)?"◐ ":marked(q)?"● ":"○ ")+"["+validRole(q.role)+"] "+q.file.name;b.disabled=busy;b.setAttribute("aria-current",String(i===index));b.onclick=()=>run(()=>select(i));li.append(b);ui.queue.append(li);});
+  pages.forEach((q,i)=>{const li=document.createElement("li"),b=document.createElement("button");b.type="button";b.title=q.file.name;b.textContent=(pairIsApproved(q)?"✓ ":pairIsCurrent(q)?"◐ ":marked(q)?"● ":"○ ")+"["+validRole(q.role)+"] "+q.file.name;b.disabled=busy;b.setAttribute("aria-current",String(i===index));b.onclick=async e=>{
+    const fromKeyboard=e.detail===0;await run(()=>select(i));
+    // controls() rebuilds the list. Don't send a keyboard user to the top of
+    // the document, or steal focus back from somebody who has since moved on.
+    if(fromKeyboard&&document.activeElement===document.body)ui.queue.querySelector('button[aria-current="true"]')?.focus({preventScroll:true});
+  };li.append(b);ui.queue.append(li);});
 }
 async function run(fn){if(busy)return;busy=true;drag=null;controls();try{await fn();}catch(e){status("操作失败："+String(readableError(e).message||e));}finally{busy=false;controls();}}
 async function decode(file){

@@ -1,5 +1,12 @@
 // Presentation-only workspace controller.
 const $=id=>document.getElementById(id);
+// Phones show the current filename and open the native list on demand. Retain
+// disclosure state across page selection and drawing; only reset at a breakpoint.
+const narrow=matchMedia("(max-width:760px)");
+const syncPageList=()=>{$("page-list").open=!narrow.matches;};
+syncPageList();
+narrow.addEventListener("change",syncPageList);
+
 export function showWorkspace(mode){
  const review=mode==="review";
  $("editWorkspace").hidden=review;$("reviewWorkspace").hidden=!review;
@@ -13,7 +20,13 @@ $("emptyReturn").onclick=()=>$("quickBatchReturn").click();
 const update=()=>{$("reviewEmpty").hidden=!$("returnPreview").hidden;};
 new MutationObserver(update).observe($("returnPreview"),{attributes:true,attributeFilter:["hidden"]});update();
 document.addEventListener("click",e=>{for(const d of document.querySelectorAll(".menu[open]"))if(!d.contains(e.target)||e.target.closest("button"))d.open=false;});
-document.addEventListener("keydown",e=>{if(e.key==="Escape")for(const d of document.querySelectorAll(".menu[open]"))d.open=false;});
+document.addEventListener("keydown",e=>{
+ if(e.key!=="Escape")return;
+ const menus=[...document.querySelectorAll(".menu[open]")];
+ const current=menus.find(d=>d.contains(document.activeElement));
+ for(const d of menus)d.open=false;
+ if(current){e.preventDefault();current.querySelector("summary")?.focus();}
+});
 
 // A read-only A/B view: both layers use the same actual viewport, so changing
 // the visible layer cannot introduce a second zoom, scroll position or resample.
