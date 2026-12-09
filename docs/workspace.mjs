@@ -1,6 +1,6 @@
-import {projectRecord,matchProject,validateWorkspaceRecord} from './project.mjs?v=web-audit-03';
-import {makeLink,linkFor} from './bilingual.mjs';
-import {zipStore} from './core.mjs';
+import {projectRecord,matchProject,validateWorkspaceRecord} from './project.mjs?v=web-audit-04';
+import {makeLink,linkFor} from './bilingual.mjs?v=web-audit-04';
+import {zipStore} from './core.mjs?v=web-audit-04';
 import {readPublicZip} from './zip-read.mjs?v=web-audit-03';
 export function workspaceRecord(pages,links){
  const r=projectRecord(pages);

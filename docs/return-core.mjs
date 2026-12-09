@@ -1,3 +1,4 @@
+import {cleanPolygon} from './polygon.mjs?v=web-audit-04';
 const FORMAT='veilpng-web-mask-v1';
 const integer=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
 const dimensions=(w,h)=>integer(w,1,12000)&&integer(h,1,12000)&&w*h<=12000000;
@@ -11,6 +12,7 @@ export function maskRecord(w,h,hash,ops,shade){
   const point=p=>Array.isArray(p)&&p.length===2&&integer(p[0],0,w-1)&&integer(p[1],0,h-1);
   const clean=ops.map(o=>{
     if(!o||typeof o!=='object')throw Error('无效选区');
+    if(o.kind==='polygon')return cleanPolygon(o,w,h);
     if(o.kind==='rect'&&point(o.a)&&point(o.b))return {kind:'rect',a:[...o.a],b:[...o.b]};
     if(['brush','erase'].includes(o.kind)&&integer(o.radius,1,128)&&Array.isArray(o.points)&&o.points.length>=1&&o.points.length<=2048&&o.points.every(point))return {kind:o.kind,radius:o.radius,points:o.points.map(p=>[...p])};
     throw Error('无效选区');

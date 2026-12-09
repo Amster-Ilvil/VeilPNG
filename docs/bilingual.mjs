@@ -1,6 +1,6 @@
 import {exportFilename} from "./naming.mjs?v=0.9.6-export1";
-import {maskFor} from './core.mjs';
-import {transform,transferMask,invert} from './registration.mjs';
+import {maskFor} from './core.mjs?v=web-audit-04';
+import {transform,transferMask,invert} from './registration.mjs?v=web-audit-04';
 export const bilingual=p=>p?.role==='中'||p?.role==='日';
 export const opposite=(p,q)=>bilingual(p)&&bilingual(q)&&p.role!==q.role;
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -13,8 +13,9 @@ export const other=(l,p)=>l.source===p?l.target:l.source;
 export function mappedOp(l,p,op){
  const q=other(l,p),m=l.source===p?l.matrix:invert(l.matrix);
  const pts=op.kind==='rect'?[op.a,[op.a[0],op.b[1]],[op.b[0],op.a[1]],op.b]:op.points;
- if(pts.map(z=>transform(m,...z)).some(([x,y])=>x<0||y<0||x>q.width-1||y>q.height-1))throw Error('对应选区越界，请关闭同步并分别标记');
- return transferMask([op],m,q.width,q.height)[0];
+ const margin=op.kind==='polygon' ? .50000001 : 0;
+ if(pts.map(z=>transform(m,...z)).some(([x,y])=>x< -margin||y< -margin||x>q.width-1+margin||y>q.height-1+margin))throw Error('对应选区越界，请关闭同步并分别标记');
+ return transferMask([op],m,q.width,q.height)[0]??null;
 }
 export const snapshot=l=>[l.source,l.target].map(p=>({ops:clone(p.ops),shade:p.shade}));
 export function applySnapshot(l,s){[l.source,l.target].forEach((p,i)=>{p.ops=clone(s[i].ops);p.shade=s[i].shade;p.redo=[];});l.reviewed=false;}

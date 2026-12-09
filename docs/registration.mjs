@@ -1,3 +1,4 @@
+import {clippedPolygon,rectCells} from './polygon.mjs?v=web-audit-04';
 // Browser-only, dependency-free coarse similarity registration. No image data leaves the browser.
 function features(g,w,h){
   const candidates=[], step=3, margin=14;
@@ -31,8 +32,46 @@ export function registerGray(a,b,includePoints=false){
 }
 export function toPixels(m,sourceScale,targetScale){return [m[0]*sourceScale/targetScale,m[1]*sourceScale/targetScale,m[2]/targetScale,m[3]/targetScale];}
 export function invert(m){if(m.length===6){const [a,b,x,y,c,d]=m,det=a*d-b*c;if(Math.abs(det)<1e-10)throw Error('无效变换');return [d/det,-b/det,(c*y-d*x)/det,(b*x-a*y)/det,-c/det,a/det];}const [a,b,x,y]=m,d=a*a+b*b;if(d<1e-10)throw Error('无效变换');return [a/d,-b/d,(-a*x-b*y)/d,(b*x-a*y)/d];}
+// Test the same rounded dabs used by maskFor. Intersect the segment's
+// parameter range with the padded frame first, so long off-page segments
+// do not require an unbounded search.
+function brushTouchesFrame(points,r,w,h){
+ for(let i=0;i<points.length;i++){
+  const b=points[i],a=points[Math.max(0,i-1)],dx=b[0]-a[0],dy=b[1]-a[1];
+  const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(1,r/2)));
+  if(!Number.isSafeInteger(steps))throw Error('笔触变换超出范围');
+  let lo=0,hi=1;
+  for(const [p,d,max] of [[a[0],dx,w-1],[a[1],dy,h-1]]){
+   if(!d){if(p< -r||p>max+r){hi=-1;break;}continue;}
+   const f=(-r-p)/d,g=(max+r-p)/d;lo=Math.max(lo,Math.min(f,g));hi=Math.min(hi,Math.max(f,g));
+  }
+  for(let j=Math.max(0,Math.ceil(lo*steps)-1),end=Math.min(steps,Math.floor(hi*steps)+1);j<=end;j++){
+   const x=a[0]+dx*j/steps,y=a[1]+dy*j/steps,
+    u=Math.max(0,Math.min(w-1,Math.round(x))),v=Math.max(0,Math.min(h-1,Math.round(y)));
+   if((x-u)**2+(y-v)**2<=r*r)return true;
+  }
+ }
+ return false;
+}
 export function transferMask(ops,m,w,h){
-  const map=p=>{const [x,y]=transform(m,...p);return [Math.max(0,Math.min(w-1,Math.round(x))),Math.max(0,Math.min(h-1,Math.round(y)))];};
-  const scale=Math.hypot(m[0],m[1]);
-  return ops.map(o=>{if(o.kind==='rect'){const [x,y]=o.a,[u,v]=o.b;const points=[[x,y],[x,v],[u,y],[u,v]].map(map);return {kind:'rect',a:[Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1]))],b:[Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))]};}return {kind:o.kind,radius:Math.max(1,Math.min(128,Math.round(o.radius*scale))),points:o.points.map(map)};});
+  const raw=p=>transform(m,...p),round=p=>raw(p).map(Math.round);
+  return ops.flatMap(o=>{
+   if(o.kind==='rect'||o.kind==='polygon'){
+    // Keep the established rounding for unrotated axis-aligned rectangles.
+    if(o.kind==='rect'&&m[1]===0&&(m[4]??0)===0){
+     const a=round(o.a),b=round(o.b),lo=[Math.min(a[0],b[0]),Math.min(a[1],b[1])],hi=[Math.max(a[0],b[0]),Math.max(a[1],b[1])];
+     if(hi[0]<0||hi[1]<0||lo[0]>=w||lo[1]>=h)return [];
+     return [{kind:'rect',a:[Math.max(0,lo[0]),Math.max(0,lo[1])],b:[Math.min(w-1,hi[0]),Math.min(h-1,hi[1])]}];
+    }
+    const result=clippedPolygon(o.kind==='rect'?rectCells(o):o,raw,w,h);return result?[result]:[];
+   }
+   // Keep brush/eraser sizing and rounding. Live linked strokes still use
+   // the original bounds guard; do not clamp an entirely absent stroke onto a border.
+   const pts=o.points.map(round),radius=Math.max(1,Math.min(128,Math.round(o.radius*Math.hypot(m[0],m[1]))));
+   if(pts.some(([x,y])=>x<0||x>=w||y<0||y>=h)){
+    if(!brushTouchesFrame(pts,radius,w,h))return [];
+    throw Error('对应笔触越界，请关闭同步并分别标记');
+   }
+   return [{kind:o.kind,radius,points:pts}];
+  });
 }

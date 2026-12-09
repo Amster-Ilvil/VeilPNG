@@ -1,4 +1,4 @@
-import {maskRecord} from './return-core.mjs';
+import {maskRecord} from './return-core.mjs?v=web-audit-04';
 export const PROJECT_FORMAT='veilpng-web-project-v1';
 export const validRole=r=>['中','日','其他'].includes(r)?r:'其他';
 export function pageRecord(p){
