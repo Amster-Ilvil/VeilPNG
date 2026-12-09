@@ -7,6 +7,7 @@ import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,r
 import {validRole,checkpoint,validateWorkspaceRecord} from "./project.mjs?v=web-audit-04";
 import {registerGray,toPixels,invert,transform,transferMask} from "./registration.mjs?v=web-audit-04";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=web-audit-01";
+import {verifiedReturnFrame} from "./verified-return-frame.mjs?v=1.5";
 import {verifiedFrameResize,frameMatrix,preferFrameResize,verifiedNormalizedFrame} from "./frame-resize.mjs?v=1.1.2-frame1";
 import {readPublicZip} from "./zip-read.mjs?v=web-audit-03";
 import {bilingual,opposite,makeLink,linkFor,other,mappedOp,snapshot,applySnapshot,exportPlan,hasMask} from "./bilingual.mjs?v=web-audit-04";
@@ -75,7 +76,7 @@ ui.undo.onclick=()=>{const l=linkFor(links,current());if(l){if(l.undo.length){l.
 ui.redo.onclick=()=>{const l=linkFor(links,current());if(l){if(l.redo.length){l.undo.push(snapshot(l));applySnapshot(l,l.redo.pop());afterLinked(l);}return;}if(current()?.redo.length){current().ops.push(current().redo.pop());invalidatePair(current());render();markDirty();}};
 ui.clearMask.onclick=()=>{if(current()&&confirm("清空当前选区？同步开启时清空两侧。"))editLinked((p,q)=>{p.ops=[];if(q)q.ops=[];});};
 ui.shade.onchange=()=>{if(current())editLinked((p,q)=>{p.shade=Number(ui.shade.value);if(q)q.shade=p.shade;});};
-ui.clearAll.onclick=()=>{if(!pages.length||confirm("清空全部图片和选区？")){if(bitmap)bitmap.close();bitmap=null;clearRestored();clearAlignment();links=[];pages=[];refreshPartner();index=-1;count=0;drag=null;ui.stack.hidden=true;ui.empty.hidden=false;for(const c of [ui.preview,ui.gesture]){c.width=1;c.height=1;}status("尚未导入图片");controls();markDirty();}};
+ui.clearAll.onclick=()=>{if(!pages.length||confirm("清空全部图片和选区？")){if(bitmap)bitmap.close();bitmap=null;clearRestored();clearAlignment();links=[];pages=[];clearImportReport();refreshPartner();index=-1;count=0;drag=null;ui.stack.hidden=true;ui.empty.hidden=false;for(const c of [ui.preview,ui.gesture]){c.width=1;c.height=1;}status("尚未导入图片");controls();markDirty();}};
 const polygonNotice=items=>items.some(p=>p.ops.some(o=>o.kind==="polygon"))?" 包含旋转选区：请保留私人 ZIP，或保留原图和单页遮盖记录；不能仅靠公开遮盖图重建。":"";
 function png(c){return new Promise((resolve,reject)=>c.toBlob(b=>b?resolve(b):reject(Error("PNG 编码失败")),"image/png"));}
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
@@ -153,27 +154,35 @@ function matchPublic(p,source,b){
      }
      if(total>=64&&good/total>=.90&&texture>=20&&textureGood/texture>=.85)return {matrix:[1,0,0,0],inliers:good,matches:total,pixelMedian:0,gridVerified:true};
    }
-   const r=registerImages(c,b,true);
    const mask=maskFor(c.width,c.height,p.ops);
-   if(r.preferFrame){
-     assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.frameCandidate.matrix);
-     return {...r,...r.frameCandidate,frameVerified:true};
+   try{
+    const r=registerImages(c,b,true);
+    if(r.preferFrame){
+      assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.frameCandidate.matrix);
+      return {...r,...r.frameCandidate,frameVerified:true};
+    }
+    try{assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.matrix);}
+    catch(e){
+      if(e.message!=="遮盖区域超出回传图边界，拒绝恢复")throw e;
+      let frame=r.frameCandidate;
+      if(!frame&&Math.abs((b.width/c.width)/(b.height/c.height)-1)<=.005){
+        // Independent feature verification on the same normalized grid; do
+        // not infer a valid map merely from similar aspect ratios.
+        const a=grayThumbnail(c),t=grayThumbnail(b,a.w);
+        try{frame=verifiedNormalizedFrame(registerGray(a,t,true),a.w,a.h,c.width,c.height,b.width,b.height);}catch{}
+      }
+      if(!frame)throw e;
+      assertMaskBounds(mask,c.width,c.height,b.width,b.height,frame.matrix);
+      return {...r,...frame,frameVerified:true};
+    }
+    return r;
+   }catch(previous){
+    // Only try the independently verified whole-frame fallback after the
+    // existing registration path has rejected this candidate.
+    const frame=verifiedReturnFrame(c,b,mask,p.shade);
+    if(frame)return frame;
+    throw previous;
    }
-   try{assertMaskBounds(mask,c.width,c.height,b.width,b.height,r.matrix);}
-   catch(e){
-     if(e.message!=="遮盖区域超出回传图边界，拒绝恢复")throw e;
-     let frame=r.frameCandidate;
-     if(!frame&&Math.abs((b.width/c.width)/(b.height/c.height)-1)<=.005){
-       // Independent feature verification on the same normalized grid; do
-       // not infer a valid map merely from similar aspect ratios.
-       const a=grayThumbnail(c),t=grayThumbnail(b,a.w);
-       try{frame=verifiedNormalizedFrame(registerGray(a,t,true),a.w,a.h,c.width,c.height,b.width,b.height);}catch{}
-     }
-     if(!frame)throw e;
-     assertMaskBounds(mask,c.width,c.height,b.width,b.height,frame.matrix);
-     return {...r,...frame,frameVerified:true};
-   }
-   return r;
  }finally{c.width=c.height=1;}
 }
 async function composeUsingSource(p,source,returnedFile){
@@ -404,7 +413,7 @@ async function activateWorkspace(next){
   else{clearRestored();count=0;ui.stack.hidden=true;ui.empty.hidden=false;}
   throw e;
  }
- clearAlignment();if(old.bitmap)old.bitmap.close();
+ clearImportReport();clearAlignment();if(old.bitmap)old.bitmap.close();
 }
 $("resumeProject").onclick=()=>run(async()=>{
   await saveChain.catch(()=>{});const saved=await checkpoint("get");
@@ -523,27 +532,69 @@ $("recoverFiles").onchange=()=>{const input=Array.from($("recoverFiles").files);
  for(const [i,r] of staged){const p=pages[i];p.ops=r.ops;p.shade=r.shade;p.redo=[];invalidatePair(p);invalidateLinkReview(p);}
  markDirty();await select(staged.keys().next().value);status("已重建选区；请逐页检查，并保存全部项目记录。");
 });};
-$("batchReturnFile").onchange=()=>{const input=Array.from($("batchReturnFile").files);$("batchReturnFile").value="";if(!input.length)return;run(async()=>{
- const files=[];for(const f of await snapshotInputs(input,128*1024*1024,128*1024*1024)){if(/\.zip$/i.test(f.name))files.push(...await readPublicZip(f,"return"));else files.push(f);}
- if(!files.length||files.length>32||files.reduce((n,f)=>n+f.size,0)>TOTAL)throw Error("回传图最多 32 张，合计 80 MB");
- const staged=new Map(),role=$("returnRole").value;
- for(const f of files){
-   status("正在识别回传图 "+f.name);const b=await decode(f),hits=[],failures=[];
+function clearImportReport(){
+ $("returnImportReport").hidden=true;$("returnImportList").replaceChildren();
+}
+function showImportReport(summary,rows,open){
+ const detail=$("returnImportReport"),list=$("returnImportList");
+ list.replaceChildren();for(const row of rows){const li=document.createElement("li");li.textContent=row;list.append(li);}
+ $("returnImportSummary").textContent=summary;detail.hidden=false;detail.open=open;status(summary);
+}
+async function matchOneReturn(file,role){
+ const returned=await decode(file),hits=[],failures=[],hint=roleFromPublicName(file.name);
+ try{
+  for(const [i,p] of pages.entries()){
+   if(!marked(p)||(role&&p.role!==role)||(hint&&p.role!==hint))continue;
+   // If an eligible original cannot even be read we cannot rule it out as
+   // another match. Do not infer a winner from an incomplete candidate set.
+   let src;try{src=await decode(p.file);}catch(e){throw Error("无法核对候选原图 "+p.file.name+"："+(e.message||e));}
    try{
-     for(let i=0;i<pages.length;i++){const p=pages[i],hint=roleFromPublicName(f.name);if(!marked(p)||(role&&p.role!==role)||(hint&&p.role!==hint))continue;
-       const src=await decode(p.file);try{let r;try{r=matchPublic(p,src,b);projectedMask(maskFor(p.width,p.height,p.ops),p.width,p.height,b.width,b.height,r.matrix);}catch(e){failures.push(p.file.name+"："+String(e.message||e));continue;}hits.push({i,...r});}finally{src.close();}
-     }
-     let hit;const candidates=hits.filter(r=>r.inliers>=20&&r.inliers/r.matches>=.35).sort((a,b)=>b.inliers-a.inliers);
-     try{hit=chooseMatch(hits);}catch(e){if(candidates.length<2){if(!hits.length&&failures.length)throw Error(f.name+"："+failures.slice(0,3).join("；"));throw e;}const answer=prompt("返回图来源不唯一，请选择正确原图（输入编号，取消则终止导入）：\n"+f.name+"\n"+candidates.map((r,k)=>(k+1)+" · ["+pages[r.i].role+"] "+pages[r.i].file.name+" · 内点 "+r.inliers+" · 误差 "+r.pixelMedian.toFixed(2)+" px").join("\n"));if(answer===null)return;if(!/^[0-9]+$/.test(answer.trim())||!candidates[Number(answer)-1])throw Error("未选择有效来源");hit=candidates[Number(answer)-1];}
-     if(staged.has(hit.i))throw Error("多个返回图匹配到同一原图："+f.name);
-     staged.set(hit.i,f);
-   }finally{b.close();}
+    const r=matchPublic(p,src,returned);
+    projectedMask(maskFor(p.width,p.height,p.ops),p.width,p.height,returned.width,returned.height,r.matrix);
+    hits.push({i,...r});
+   }catch(e){failures.push(p.file.name+"："+(e.message||e));}
+   finally{src.close();}
+  }
+ }finally{returned.close();}
+ try{return chooseMatch(hits).i;}catch(e){
+  const candidates=hits.filter(r=>r.inliers>=20&&r.inliers/r.matches>=.35).sort((a,b)=>b.inliers-a.inliers);
+  if(candidates.length<2)throw Error((e.message||e)+(failures.length?"；"+failures.slice(0,3).join("；"):""));
+  const answer=prompt("返回图来源不唯一，请选择正确原图（输入编号；取消只跳过这一张）：\n"+file.name+"\n"+candidates.map((r,k)=>(k+1)+" · 第 "+(r.i+1)+" 页 ["+pages[r.i].role+"] "+pages[r.i].file.name+" · 内点 "+r.inliers+" · 误差 "+r.pixelMedian.toFixed(2)+" px").join("\n"));
+  if(answer===null||!/^\d+$/.test(answer.trim())||!candidates[Number(answer)-1])throw Error("来源不唯一，未指定有效原图；可逐页手动配对");
+  return candidates[Number(answer)-1].i;
  }
+}
+$("batchReturnFile").onchange=()=>{const input=Array.from($("batchReturnFile").files);$("batchReturnFile").value="";if(!input.length)return;run(async()=>{
+ clearImportReport();const MAX_INPUT=128*1024*1024;
+ if(input.length>32||input.reduce((n,f)=>n+f.size,0)>MAX_INPUT)throw Error("一次最多选择 32 个文件、合计 128 MB；请缩小所选批次");
+ const items=[],errors=[],groups=new Map(),role=$("returnRole").value;let bytes=0;
+ for(const [k,picked] of input.entries()){
+  const label=(k+1)+". "+picked.name;let fileList;
+  try{const zip=/\.zip$/i.test(picked.name),f=await snapshotFile(picked,zip?MAX_INPUT:MAX);fileList=zip?await readPublicZip(f,"return"):[f];}
+  catch(e){errors.push(label+"："+(e.message||e));continue;}
+  if(items.length+fileList.length>32||(bytes+=fileList.reduce((n,f)=>n+f.size,0))>TOTAL)throw Error("本次回传超过 32 张或 80 MB，未修改现有配对；请分批导入");
+  for(const f of fileList)items.push({file:f,label:/\.zip$/i.test(picked.name)?label+" / "+f.name:label});
+ }
+ for(const entry of items){
+  status("正在识别回传图 "+entry.label);
+  try{const i=await matchOneReturn(entry.file,role);if(!groups.has(i))groups.set(i,[]);groups.get(i).push(entry);}
+  catch(e){errors.push(entry.label+"："+(e.message||e));}
+ }
+ const staged=new Map(),accepted=[];
+ for(const [i,matches] of groups){
+  const p=pages[i],name="第 "+(i+1)+" 页 ["+validRole(p.role)+"] "+p.file.name;
+  if(matches.length!==1){for(const x of matches)errors.push(x.label+"：多张回传同时指向 "+name+"，已全部跳过；请手动选择保留哪一张");continue;}
+  const x=matches[0];staged.set(i,x.file);
+  accepted.push(x.label+" → "+name+(pairIsCurrent(p)?"（将替换旧回传，须重新恢复并确认）":""));
+ }
+ const skipped=errors.map(s=>"未导入 · "+s);
+ if(!staged.size){showImportReport("未导入：没有可确认的唯一配对，请查看详情。",skipped,true);return;}
  const total=pages.reduce((n,p,i)=>n+(staged.has(i)?staged.get(i).size:pairIsCurrent(p)?p.pair.file.size:0),0);
- if(total>TOTAL)throw Error("回传队列超过 80 MB");
- if(!confirm("按画面匹配以下返回图（仍须逐页确认）：\n"+[...staged].map(([i,f])=>f.name+" → "+pages[i].file.name).join("\n")))return;
+ if(total>TOTAL){showImportReport("未导入：合计超过回传队列的 80 MB，请分批处理。",[...accepted.map(s=>"未导入 · "+s),...skipped],true);return;}
+ if(!confirm("仅导入以下 "+staged.size+" 张，仍须逐页恢复并确认："+(skipped.length?"（另有 "+skipped.length+" 项未导入，详见本批结果）":"")+"\n"+accepted.join("\n"))){showImportReport("已取消本批导入，未更改原有配对。",[...accepted.map(s=>"已取消 · "+s),...skipped],true);return;}
  for(const [i,f] of staged)attachPair(pages[i],f);
- await select(staged.keys().next().value);status("批量匹配完成，点击恢复遮盖区域（全部），再逐页确认。");showWorkspace("review");
+ let previewError="";try{await select(staged.keys().next().value);}catch(e){previewError=" 首张预览未显示："+(e.message||e);}
+ showWorkspace("review");showImportReport("已导入 "+staged.size+" 张，未导入 "+skipped.length+" 项；请恢复后逐页确认。"+previewError,[...accepted.map(s=>"已导入 · "+s),...skipped],!!skipped.length||!!previewError);
 });};
 
 function syncEasyControls(){
