@@ -63,7 +63,7 @@ function fitCanvas(){if(!bitmap||$("editWorkspace").hidden)return;const stage=ui
 window.addEventListener("resize",fitCanvas);
 function render(){clearRestored();const p=current();if(!p||!bitmap)return;count=draw(bitmap,p,ui.preview);ui.gesture.width=bitmap.width;ui.gesture.height=bitmap.height;ui.gesture.getContext("2d").clearRect(0,0,bitmap.width,bitmap.height);
   ui.shade.value=String(p.shade);ui.stack.hidden=false;ui.empty.hidden=true;refreshPartner();fitCanvas();status((index+1)+"/"+pages.length+" · "+bitmap.width+" × "+bitmap.height+" · 已遮盖 "+count+" 像素");controls();}
-async function select(i){clearAlignment();const b=await decode(pages[i].file);if(bitmap)bitmap.close();bitmap=b;index=i;render();const p=current();if(pairIsCurrent(p)){try{await showPair(p);}catch(e){invalidatePair(p);throw e;}}}
+async function select(i,prepared=null){clearAlignment();const b=await decode(pages[i].file);if(bitmap)bitmap.close();bitmap=b;index=i;render();const p=current();if(pairIsCurrent(p)){try{if(prepared)presentPair(p,prepared);else await showPair(p);}catch(e){clearRestored();p.pair.composed=false;setPairApproval(p,false);throw e;}}}
 ui.files.onchange=()=>{const incoming=Array.from(ui.files.files);ui.files.value="";run(async()=>{if(!incoming.length)return;if(pages.length+incoming.length>32||pages.reduce((s,p)=>s+p.file.size,0)+incoming.reduce((s,f)=>s+f.size,0)>TOTAL)throw Error("队列超过容量限制");for(const f of incoming){if(f.size>MAX)throw Error("单文件超过 20 MB");}const staged=[];for(const f of await snapshotInputs(incoming,TOTAL,MAX)){staged.push(await newPage(f,$("importRole").value));}const old=pages.length;pages.push(...staged);await select(old);markDirty();});};
 function point(e){const r=ui.gesture.getBoundingClientRect();return [Math.max(0,Math.min(ui.gesture.width-1,Math.floor((e.clientX-r.left)*ui.gesture.width/r.width))),Math.max(0,Math.min(ui.gesture.height-1,Math.floor((e.clientY-r.top)*ui.gesture.height/r.height)))];}
 function guide(){const c=ui.gesture,x=c.getContext("2d");x.clearRect(0,0,c.width,c.height);if(!drag)return;const d=drag;x.strokeStyle="#e84a5f";x.fillStyle="#e84a5f";x.globalAlpha=.65;if(d.kind==="rect"){x.lineWidth=Math.max(2,c.width/500);x.strokeRect(d.a[0],d.a[1],d.b[0]-d.a[0],d.b[1]-d.a[1]);}else{x.lineWidth=d.radius*2;x.lineCap="round";x.lineJoin="round";x.beginPath();x.moveTo(...d.points[0]);for(const p of d.points)x.lineTo(...p);x.stroke();x.beginPath();x.arc(...d.points[0],d.radius,0,Math.PI*2);x.fill();}x.globalAlpha=1;}
@@ -108,7 +108,7 @@ function syncReturnControls(){
   $("compareZoom").disabled=busy||!pairIsCurrent(current());
   $("pairedReference").disabled=busy;$("fringeCleanup").disabled=busy;syncBoundaryControls();
   $("restoreCurrent").disabled=busy||!pairIsCurrent(current());
-  $("restoreAll").disabled=busy||!pages.some(pairIsCurrent);
+  $("restoreAll").disabled=busy||!pages.some(needsRestore);
   $("pairSummary").textContent="已导入 "+pages.filter(pairIsCurrent).length+" 页 · 已恢复 "+pages.filter(p=>pairIsCurrent(p)&&p.pair.composed).length+" 页 · 已确认 "+reviewed+" 页（仅导出已确认页面）";
 }
 function clearRestored(){
@@ -286,7 +286,29 @@ function presentPair(p,result){
 }
 async function showPair(p){if(!pairIsCurrent(p))return;if(p.pair.composed){presentPair(p,await composePair(p,bitmap,p.pair.file));}else{clearRestored();const b=await decode(p.pair.file);try{compareWidth=b.width;}finally{b.close();}returnedURL=URL.createObjectURL(p.pair.file);$("returnedImage").src=returnedURL;$("returnPreview").hidden=false;applyCompareZoom();status("返回图已导入："+p.pair.file.name+"。点击恢复遮盖区域。");}}
 $("restoreCurrent").onclick=()=>run(async()=>{const p=current();if(!pairIsCurrent(p))throw Error("先导入对应返回图");const result=await composePair(p,bitmap,p.pair.file);p.pair.composed=true;setPairApproval(p,false);presentPair(p,result);showWorkspace("review");});
-$("restoreAll").onclick=()=>run(async()=>{const ids=pages.flatMap((p,i)=>pairIsCurrent(p)?[i]:[]);if(!ids.length)throw Error("请先导入返回图");const results=[];for(const i of ids){const p=pages[i],b=await decode(p.file);try{status("正在恢复 "+(results.length+1)+"/"+ids.length);await composePair(p,b,p.pair.file);results.push(i);}finally{b.close();}}for(const i of results){pages[i].pair.composed=true;setPairApproval(pages[i],false);}await select(results[0]);status("已恢复 "+results.length+" 页，请逐页确认结果。");showWorkspace("review");});
+function needsRestore(p){return pairIsCurrent(p)&&!p.pair.composed;}
+$("restoreAll").onclick=()=>run(async()=>{
+ const ids=pages.flatMap((p,i)=>needsRestore(p)?[i]:[]);
+ if(!ids.length){status("没有待恢复的回传页。");return;}
+ let done=0,preview=null;const failed=[];
+ for(const [k,i] of ids.entries()){
+  const p=pages[i];let b;
+  try{
+   status("正在恢复 "+(k+1)+"/"+ids.length+"："+p.file.name);
+   b=await decode(p.file);const result=await composePair(p,b,p.pair.file);
+   p.pair.composed=true;setPairApproval(p,false);done++;
+   if(!preview)preview={i,result};
+  }catch(e){failed.push("第 "+(i+1)+" 页 "+p.file.name+"："+(e.message||e));}
+  finally{if(b)b.close();}
+ }
+ let detail="";
+ if(preview){
+  try{await select(preview.i,preview.result);showWorkspace("review");detail=" 当前预览："+ui.status.textContent;}
+  catch(e){detail=" 当前预览未打开："+(e.message||e)+"；可从列表重新选择。";}
+ }
+ status("本次已恢复 "+done+"/"+ids.length+" 页，未更改此前已恢复或确认的页面。"+
+  (failed.length?"待重试 "+failed.length+" 页："+failed.join("；")+"。":"请逐页确认。")+detail);
+});
 $("loadReturn").onclick=()=>$("returnFile").click();
 $("returnFile").onchange=()=>{const picked=$("returnFile").files[0];$("returnFile").value="";if(!picked)return;run(async()=>{
   const f=await snapshotFile(picked,MAX);
@@ -542,8 +564,9 @@ $("easyTransfer").onclick=()=>$("copyMask").click();
 $("nextReview").onclick=()=>run(async()=>{
  const p=current();if(!p||!restoredBlob||!pairIsCurrent(p))throw Error("没有可确认的预览");
  if(!confirm("确认当前页的对应关系及恢复预览正确？"))return;
- setPairApproval(p,true);const next=pages.findIndex(q=>pairIsCurrent(q)&&!pairIsApproved(q));
+ setPairApproval(p,true);const next=pages.findIndex(q=>pairIsCurrent(q)&&q.pair.composed&&!pairIsApproved(q));
  if(next>=0){await select(next);showWorkspace("review");}
+ else if(pages.some(needsRestore))status("已恢复的页面均已确认；还有待恢复页，可重试或先导出已确认结果。");
  else status("所有已配对页均已确认，可以导出已确认结果。");
 });
 
