@@ -3,19 +3,19 @@ import {snapshotFile,snapshotInputs,readableError} from "./local-file.mjs?v=1.0"
 import {exportFilename} from "./naming.mjs?v=1.0";
 import {maskFor,redactRGBA,zipStore} from "./core.mjs?v=1.0";
 import {sourceHash,maskRecord,loadMaskRecord,restoreRGBA} from "./return-core.mjs?v=1.0";
-import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,reviewedPages} from "./pairing.mjs?v=1.0";
-import {projectRecord,matchProject,validRole,checkpoint} from "./project.mjs?v=1.0";
+import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,reviewedPages,invalidateReferenceReview} from "./pairing.mjs?v=web-audit-01";
+import {projectRecord,matchProject,validRole,checkpoint} from "./project.mjs?v=web-audit-01";
 import {registerGray,toPixels,invert,transform,transferMask} from "./registration.mjs?v=1.0.3";
-import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=1.0.3";
+import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=web-audit-01";
 import {verifiedFrameResize,frameMatrix,preferFrameResize,verifiedNormalizedFrame} from "./frame-resize.mjs?v=1.1.2-frame1";
 import {readPublicZip} from "./zip-read.mjs?v=1.0";
 import {bilingual,opposite,makeLink,linkFor,other,mappedOp,snapshot,applySnapshot,exportPlan,hasMask} from "./bilingual.mjs?v=1.0";
-import {workspaceRecord,restoreLinks,makePrivateBundle,unpackPrivateBundle,roleFromPublicName} from "./workspace.mjs?v=1.0";
+import {workspaceRecord,restoreLinks,makePrivateBundle,unpackPrivateBundle,roleFromPublicName} from "./workspace.mjs?v=web-audit-01";
 import {webpDimensions} from "./webp.mjs?v=1.0";
 import {rectanglePlan} from "./local-rect.mjs?v=1.0.2";
 import {matchPatchTone} from "./tone.mjs?v=1.0";
 import {alignPatchContext} from "./patch-geometry.mjs?v=1.0";
-import {restoreBoundary,preserveOutsideMask,boundaryOptions,boundedWriteMask} from "./return-boundary.mjs?v=1.0";
+import {restoreBoundary,preserveOutsideMask,boundaryOptions,boundedWriteMask} from "./return-boundary.mjs?v=web-audit-01";
 import {preferPairedReference} from "./paired-reference.mjs?v=1.0";
 
 import {verifiedOriginal} from "./original-export.mjs?v=1.0";
@@ -376,7 +376,7 @@ $("resumeProject").onclick=()=>run(async()=>{
   if(!saved?.record||!Array.isArray(saved.files)||saved.files.length>32||saved.files.reduce((n,f)=>n+(f?.size||0),0)>TOTAL)throw Error("没有可恢复的本地备份");
   if(pages.length&&!confirm("恢复备份将替换当前队列，继续？"))return;
   const staged=[];for(const f of saved.files){if(!(f instanceof File))throw Error("本地备份文件无效");staged.push(await newPage(f));}
-  const matched=matchProject(saved.record,staged),restoredLinks=restoreLinks(saved.record,matched);links=restoredLinks;pages=matched;await select(0);cpStatus("已恢复全部原图、分组和选区；请重新导入回传图。");
+  const matched=matchProject(saved.record,staged,{ordered:true}),restoredLinks=restoreLinks(saved.record,matched);links=restoredLinks;pages=matched;await select(0);cpStatus("已恢复全部原图、分组和选区；请重新导入回传图。");
 });
 $("deleteCheckpoint").onclick=()=>run(async()=>{
   if(!confirm("删除浏览器保存的原图和选区备份？不会删除你的本地文件。"))return;
@@ -407,7 +407,7 @@ $("projectFile").onchange=()=>{const picked=$("projectFile").files[0];$("project
  if(pages.length&&!confirm("替换当前工程？"))return;
  links=newLinks;pages=staged;await select(0);markDirty();status("工程已恢复，原图哈希通过；已保存的中日配准关系已恢复，请检查后确认。");
 });};
-$("pageRole").onchange=()=>{if(current()){links=links.filter(l=>l.source!==current()&&l.target!==current());current().role=validRole($("pageRole").value);refreshPartner();controls();markDirty();}};
+$("pageRole").onchange=()=>{if(current()){clearReferenceReview(linkFor(links,current()));links=links.filter(l=>l.source!==current()&&l.target!==current());current().role=validRole($("pageRole").value);refreshPartner();controls();markDirty();}};
 function grayThumbnail(source,sharedWidth){
   const scale=600/source.height,w=sharedWidth??Math.round(source.width*scale);
   if(w>1600||w<30)throw Error("图片比例超出自动配准范围");
@@ -459,7 +459,7 @@ $("copyMask").onclick=()=>run(async()=>{
  if(linkFor(links,p)||linkFor(links,q))throw Error("请先解除已有配对");
  const l=makeLink(p,q,alignment.matrix);
  if(p.ops.length&&!q.ops.length){q.ops=p.ops.map(op=>mappedOp(l,p,op));q.shade=p.shade;q.redo=[];invalidatePair(q);markDirty();}
- links.push(l);markDirty();$("linkEdits").checked=true;clearAlignment();render();status("已绑定中日同页；框选后两侧同步遮盖，请检查两侧。");
+ links.push(l);clearReferenceReview(l);markDirty();$("linkEdits").checked=true;clearAlignment();render();status("已绑定中日同页；框选后两侧同步遮盖，请检查两侧。");
 });
 $("quickImport").onclick=()=>{$("importRole").value="其他";ui.files.click();};
 $("importCN").onclick=()=>{$("importRole").value="中";ui.files.click();};
@@ -547,8 +547,12 @@ $("nextReview").onclick=()=>run(async()=>{
  else status("所有已配对页均已确认，可以导出已确认结果。");
 });
 
-function invalidateLinkReview(p){const l=linkFor(links,p);if(l){l.reviewed=false;l.undo=[];l.redo=[];}}
-function afterLinked(l){l.reviewed=false;for(const p of [l.source,l.target]){p.redo=[];invalidatePair(p);}render();markDirty();}
+function clearReferenceReview(l){
+ const changed=invalidateReferenceReview(l,$("pairedReference").checked);
+ if(changed&&changed===current())clearRestored();
+}
+function invalidateLinkReview(p){const l=linkFor(links,p);if(l){clearReferenceReview(l);l.reviewed=false;l.undo=[];l.redo=[];}}
+function afterLinked(l){l.reviewed=false;clearReferenceReview(l);for(const p of [l.source,l.target]){p.redo=[];if(p.pair&&!pairIsCurrent(p))invalidatePair(p);}render();markDirty();}
 function editLinked(fn){
  const p=current();if(!p)return;const l=linkFor(links,p);
  if(!l){fn(p,null,null);p.redo=[];invalidatePair(p);render();markDirty();return;}
@@ -576,5 +580,5 @@ async function refreshPartner(){
 }
 $("switchSide").onclick=()=>run(async()=>{const l=linkFor(links,current());if(l)await select(pages.indexOf(other(l,current())));});
 $("confirmBoth").onclick=()=>{const l=linkFor(links,current());if(!l||$("partnerCanvas").dataset.ready!=="yes"||!hasMask(l.source)||!hasMask(l.target))return;if(confirm("确认两侧遮盖范围完整且正确？")){l.reviewed=true;controls();status("中日两侧均已确认，可一起导出。");}};
-$("unlinkBoth").onclick=()=>{const l=linkFor(links,current());if(l&&confirm("解除配对但保留两侧现有选区？")){links=links.filter(x=>x!==l);markDirty();refreshPartner();fitCanvas();controls();}};
+$("unlinkBoth").onclick=()=>{const l=linkFor(links,current());if(l&&confirm("解除配对但保留两侧现有选区？")){clearReferenceReview(l);links=links.filter(x=>x!==l);markDirty();refreshPartner();fitCanvas();controls();}};
 controls();

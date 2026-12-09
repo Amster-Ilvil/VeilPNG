@@ -1,9 +1,12 @@
+const directions=[[1,0],[-1,0],[0,1],[0,-1]];
 // Bounded adaptive guard + smoothstep; configurable web restoration.
 export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,exact=false}={}){
  if(source.length!==w*h*4||returned.length!==source.length||mask.length!==w*h||!Number.isInteger(maxHalo)||!Number.isInteger(feather)||maxHalo<1||maxHalo>24||feather<0||feather>12)throw Error('Invalid boundary input');
  const n=w*h,out=new Uint8ClampedArray(returned),dist=new Uint8Array(n),radius=maxHalo+Math.max(1,feather);dist.fill(radius+1);
- let core=0,l=w,t=h,r=-1,b=-1;
- for(let i=0;i<n;i++)if(mask[i]){dist[i]=0;out.set(source.subarray(i*4,i*4+4),i*4);core++;let x=i%w,y=Math.floor(i/w);l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);}
+ let core=0,darkCore=0,lightCore=0,l=w,t=h,r=-1,b=-1;
+ for(let i=0;i<n;i++)if(mask[i]){const p=i*4;dist[i]=0;for(let c=0;c<4;c++)out[p+c]=source[p+c];core++;
+ if(!exact){if(Math.max(returned[p],returned[p+1],returned[p+2])<=32)darkCore++;else if(Math.min(returned[p],returned[p+1],returned[p+2])>=223)lightCore++;}
+ let x=i%w,y=Math.floor(i/w);l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);}
  if(!core||core===n)throw Error('Mask must leave visible context');
  if(exact)return {data:out,core,halo:0,feather:0,changed:0};
  l=Math.max(0,l-radius);t=Math.max(0,t-radius);r=Math.min(w-1,r+radius);b=Math.min(h-1,b+radius);
@@ -18,8 +21,87 @@ export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,e
  for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){let i=y*w+x,d=dist[i];if(d&&d<=maxHalo){tot[d]++;if(diff(i)>=threshold)hits[d]++;}}
  const rates=Array.from(tot,(v,i)=>v?hits[i]/v:0);let guard=0;
  if(noise>=8||rates.slice(1,5).some(v=>v>=.03)){guard=Math.min(4,maxHalo);for(let d=1;d<=maxHalo;d++)if(rates[d]>=.03)guard=Math.max(guard,d);}
- let changed=0;if(guard)for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){let i=y*w+x,d=dist[i];if(!d||d>guard+feather)continue;let z=feather?Math.max(0,Math.min(1,(d-guard)/feather)):0,v=1-z*z*(3-2*z),p=i*4,any=false;for(let c=0;c<4;c++){out[p+c]=Math.round(source[p+c]*v+returned[p+c]*(1-v));any||=out[p+c]!==returned[p+c];}if(any)changed++;}
- return {data:out,core,halo:guard,feather:guard?feather:0,changed,noise,warning:guard===maxHalo};
+ // A ring-wide signal selects only the distance budget. It does not prove
+ // that every difference in that ring is a seam: returned lettering and
+ // bubble outlines can sit a single clean pixel away from the cover.
+ const shade=darkCore/core>=.88?0:lightCore/core>=.88?255:null;
+ if(!guard||!count||shade===null)return {data:out,core,halo:0,feather:0,changed:0,noise,warning:!!guard};
+ const limit=guard+feather;
+ // Estimate opacity against the observed black/white cover. Full-strength ink,
+ // new colours, unrelated exposure changes and alpha edits are not fringe.
+ function strength(i){
+   const p=i*4;if(source[p+3]!==returned[p+3])return 0;
+   let strongest=0;for(let c=1;c<3;c++)if(Math.abs(source[p+c]-shade)>Math.abs(source[p+strongest]-shade))strongest=c;
+   const span=shade-source[p+strongest],delta=returned[p+strongest]-source[p+strongest],a=delta/span;
+   if(Math.abs(span)<24||Math.abs(delta)<Math.max(4,noise+3)||!(a>0&&a<=.8))return 0;
+   for(let c=0;c<3;c++)if(Math.abs(returned[p+c]-source[p+c]-(shade-source[p+c])*a)>Math.max(8,Math.abs(delta)*.12))return 0;
+   return Math.max(1,Math.round(a*255));
+ }
+ function solid(i){const p=i*4;return Math.max(Math.abs(returned[p]-shade),Math.abs(returned[p+1]-shade),Math.abs(returned[p+2]-shade))<=32;}
+ // Chase only attenuating tint from a verified cover edge. Mark dist's high
+ // bit as visited; two short-lived frontiers avoid storing page-sized RGB maps.
+ let frontier=[],changed=0,halo=0;
+ function write(i,d,next){
+   dist[i]|=128;next.push(i);
+   const z=feather?Math.max(0,Math.min(1,(d-guard)/feather)):0,v=1-z*z*(3-2*z);
+   const p=i*4;let any=false;for(let c=0;c<3;c++){out[p+c]=Math.round(source[p+c]*v+returned[p+c]*(1-v));any||=out[p+c]!==returned[p+c];}
+   if(any){changed++;halo=Math.max(halo,Math.min(d,guard));}
+ }
+ function neighbors(i,visit){
+   const x=i%w,y=Math.floor(i/w);
+   for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++)visit(yy*w+xx);
+ }
+ // A hard (non-antialiased) border may be real new artwork. Only accept
+ // thin, straight, uniform extensions covering a substantial part of a
+ // straight mask edge, backed by the known cover and bounded by clean
+ // unchanged context. A short attached glyph or a disconnected line is
+ // not enough. Perfectly coincident real straight rules remain ambiguous.
+ const inside=(x,y)=>x>=0&&x<w&&y>=0&&y<h;
+ function backed(x,y,dx,dy){
+   return inside(x,y)&&!mask[y*w+x]&&inside(x-2*dx,y-2*dy)&&mask[(y-dy)*w+x-dx]&&mask[(y-2*dy)*w+x-2*dx]&&solid((y-dy)*w+x-dx);
+ }
+ function stripWidth(x,y,dx,dy){
+   if(!backed(x,y,dx,dy))return 0;
+   let n=0;const allowed=Math.min(3,guard);
+   for(;n<allowed;n++){
+    const u=x+n*dx,v=y+n*dy;if(!inside(u,v))return 0;
+    const i=v*w+u,p=i*4;
+    if(mask[i]||source[p+3]!==returned[p+3]||Math.max(Math.abs(returned[p]-shade),Math.abs(returned[p+1]-shade),Math.abs(returned[p+2]-shade))>6||diff(i)<48)break;
+   }
+   if(!n)return 0;
+   for(let k=n;k<n+2;k++){const u=x+k*dx,v=y+k*dy;if(!inside(u,v)||mask[v*w+u]||diff(v*w+u)>Math.max(8,noise+2))return 0;}
+   return n;
+ }
+ let hard=0;
+ for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){
+   if((dist[y*w+x]&127)!==1)continue;
+   for(const [dx,dy] of directions){
+    const n=stripWidth(x,y,dx,dy);if(!n)continue;
+    const tx=dy===0?0:1,ty=dx===0?0:1;if(stripWidth(x-tx,y-ty,dx,dy)===n)continue;
+    let len=1;while(stripWidth(x+len*tx,y+len*ty,dx,dy)===n)len++;
+    if(len<48)continue;
+    let side=len,cap=Math.floor(len/.45);
+    for(let k=1;side<=cap&&backed(x-k*tx,y-k*ty,dx,dy);k++)side++;
+    for(let k=len;side<=cap&&backed(x+k*tx,y+k*ty,dx,dy);k++)side++;
+    if(side>cap)continue;
+    for(let k=0;k<len;k++)for(let o=0;o<n;o++){
+     const j=(y+k*ty+o*dy)*w+x+k*tx+o*dx,p=j*4;if(dist[j]&128)continue;
+     out[p]=source[p];out[p+1]=source[p+1];out[p+2]=source[p+2];dist[j]|=128;changed++;hard++;halo=Math.max(halo,o+1);
+    }
+   }
+ }
+ for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){
+   const i=y*w+x;if(dist[i]!==1)continue;const a=strength(i);if(!a)continue;
+   let seed=false;neighbors(i,j=>{if(dist[j]===0&&solid(j))seed=true;});
+   if(seed)write(i,1,frontier);
+ }
+ for(let d=2;frontier.length&&d<=limit;d++){
+   const next=[];
+   for(const j of frontier){const prev=strength(j);
+     neighbors(j,i=>{if(dist[i]!==d)return;const a=strength(i);if(a&&a<=prev+10)write(i,d,next);});
+   }frontier=next;
+ }
+ return {data:out,core,halo,feather:halo?feather:0,changed,noise,warning:!!hard||guard===maxHalo||!changed};
 }
 
 // Final write-domain guard: keep the returned image byte-for-byte outside the mapped mask.

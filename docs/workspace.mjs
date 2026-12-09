@@ -1,4 +1,4 @@
-import {projectRecord,matchProject} from './project.mjs';
+import {projectRecord,matchProject} from './project.mjs?v=web-audit-01';
 import {makeLink,linkFor} from './bilingual.mjs';
 import {zipStore} from './core.mjs';
 import {readPublicZip} from './zip-read.mjs';
@@ -41,7 +41,7 @@ export async function unpackPrivateBundle(blob,newPage){
   if((total+=f.size)>80*1024*1024)throw Error('原图容量超限');
   staged.push(await newPage(new File([f],name,{type:f.type}),record.pages[i].role));
  }
- const pages=matchProject(record,staged),links=restoreLinks(record,pages);
+ const pages=matchProject(record,staged,{ordered:true}),links=restoreLinks(record,pages);
  return {pages,links};
 }
 export function roleFromPublicName(name){
