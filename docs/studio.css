@@ -5,3 +5,12 @@
 .compact-footer{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;flex:none;min-height:22px;max-height:none;height:22px;padding:0 9px;line-height:20px;text-align:left;overflow:hidden;font-size:11px;border-top:1px solid var(--line)}
 .compact-footer #status{display:block;grid-column:1;grid-row:1;min-width:0;white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overflow-wrap:normal;line-height:20px}.compact-footer #status::-webkit-scrollbar{display:none}.compact-footer #status:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}.footer-links{grid-column:2;grid-row:1;justify-self:center;text-align:center;white-space:nowrap;font-size:10px}.canvas-area{gap:6px;padding-bottom:4px}
 @media(max-width:600px){.compact-footer{grid-template-columns:minmax(0,1fr);height:auto;min-height:22px;gap:0;padding:0 8px}.compact-footer #status{grid-column:1;grid-row:1}.footer-links{grid-column:1;grid-row:2;justify-self:center;font-size:10px;max-width:100%;overflow-x:auto}}
+
+/* Opt-in review mode. Both images remain inert; exactly one is painted. */
+.review-bar{flex-wrap:wrap}.comparison-options{display:flex;gap:3px;flex-wrap:wrap}
+.comparison-options button[aria-pressed=true]{background:var(--active);color:#1e543f;border-color:#91b7a2;font-weight:650}
+#comparisonHint{flex-basis:100%}
+.compare-grid[data-layer]{grid-template-columns:minmax(0,1fr)}
+.compare-grid[data-layer]>section:nth-child(2),
+.compare-grid[data-layer="returned"] #restoredImage,
+.compare-grid[data-layer="restored"] #returnedImage{display:none}

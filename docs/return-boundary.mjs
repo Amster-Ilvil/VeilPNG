@@ -1,24 +1,57 @@
 const directions=[[1,0],[-1,0],[0,1],[0,-1]];
+// The largest permitted exterior search radius is 36 pixels. A marked
+// 64×64 tile and its eight neighbours therefore contain *every* pixel
+// whose chessboard distance can contribute to the existing dense algorithm.
+// Iterate horizontal runs in the original order; statistics remain global
+// (in particular, do not estimate a separate noise threshold per tile).
+const TILE_SHIFT=6, TILE=1<<TILE_SHIFT;
+function boundaryRows(occupied,nx,ny,l,t,r,b){
+ const active=new Uint8Array(nx*ny);
+ for(let ty=t>>TILE_SHIFT;ty<=(b>>TILE_SHIFT);ty++)for(let tx=l>>TILE_SHIFT;tx<=(r>>TILE_SHIFT);tx++){
+  if(!occupied[ty*nx+tx])continue;
+  for(let y=Math.max(0,ty-1);y<=Math.min(ny-1,ty+1);y++)
+   active.fill(1,y*nx+Math.max(0,tx-1),y*nx+Math.min(nx,tx+2));
+ }
+ const rows=[];
+ for(let ty=t>>TILE_SHIFT;ty<=(b>>TILE_SHIFT);ty++){
+  const spans=[];rows[ty]=spans;
+  for(let tx=l>>TILE_SHIFT;tx<=(r>>TILE_SHIFT);){
+   if(!active[ty*nx+tx]){tx++;continue;}
+   const start=tx++;while(tx<=(r>>TILE_SHIFT)&&active[ty*nx+tx])tx++;
+   spans.push([Math.max(l,start*TILE),Math.min(r,tx*TILE-1)]);
+  }
+ }
+ return rows;
+}
 // Bounded adaptive guard + smoothstep; configurable web restoration.
 export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,exact=false}={}){
  if(source.length!==w*h*4||returned.length!==source.length||mask.length!==w*h||!Number.isInteger(maxHalo)||!Number.isInteger(feather)||maxHalo<1||maxHalo>24||feather<0||feather>12)throw Error('Invalid boundary input');
  const n=w*h,out=new Uint8ClampedArray(returned),dist=new Uint8Array(n),radius=maxHalo+Math.max(1,feather);dist.fill(radius+1);
+ const nx=Math.ceil(w/TILE),ny=Math.ceil(h/TILE),occupied=exact?null:new Uint8Array(nx*ny);
  let core=0,darkCore=0,lightCore=0,l=w,t=h,r=-1,b=-1;
- for(let i=0;i<n;i++)if(mask[i]){const p=i*4;dist[i]=0;for(let c=0;c<4;c++)out[p+c]=source[p+c];core++;
- if(!exact){if(Math.max(returned[p],returned[p+1],returned[p+2])<=32)darkCore++;else if(Math.min(returned[p],returned[p+1],returned[p+2])>=223)lightCore++;}
- let x=i%w,y=Math.floor(i/w);l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);}
+ for(let y=0;y<h;y++){
+  let left=w,right=-1;const base=y*w,tileRow=(y>>TILE_SHIFT)*nx;
+  for(let x=0;x<w;x++){
+   const i=base+x;if(!mask[i])continue;
+   const p=i*4;dist[i]=0;for(let c=0;c<4;c++)out[p+c]=source[p+c];core++;
+   left=Math.min(left,x);right=x;
+   if(occupied){occupied[tileRow+(x>>TILE_SHIFT)]=1;if(Math.max(returned[p],returned[p+1],returned[p+2])<=32)darkCore++;else if(Math.min(returned[p],returned[p+1],returned[p+2])>=223)lightCore++;}
+  }
+  if(right>=0){l=Math.min(l,left);r=Math.max(r,right);t=Math.min(t,y);b=y;}
+ }
  if(!core||core===n)throw Error('Mask must leave visible context');
  if(exact)return {data:out,core,halo:0,feather:0,changed:0};
  l=Math.max(0,l-radius);t=Math.max(0,t-radius);r=Math.min(w-1,r+radius);b=Math.min(h-1,b+radius);
+ const rows=boundaryRows(occupied,nx,ny,l,t,r,b);
  // Two-pass chessboard distance transform (linear time, no repeated dilation).
- for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){let i=y*w+x,v=dist[i];if(x>l)v=Math.min(v,dist[i-1]+1);if(y>t){v=Math.min(v,dist[i-w]+1);if(x>l)v=Math.min(v,dist[i-w-1]+1);if(x<r)v=Math.min(v,dist[i-w+1]+1);}dist[i]=v;}
- for(let y=b;y>=t;y--)for(let x=r;x>=l;x--){let i=y*w+x,v=dist[i];if(x<r)v=Math.min(v,dist[i+1]+1);if(y<b){v=Math.min(v,dist[i+w]+1);if(x>l)v=Math.min(v,dist[i+w-1]+1);if(x<r)v=Math.min(v,dist[i+w+1]+1);}dist[i]=v;}
+ for(let y=t;y<=b;y++)for(const [lo,hi] of rows[y>>TILE_SHIFT])for(let x=lo;x<=hi;x++){let i=y*w+x,v=dist[i];if(x>l)v=Math.min(v,dist[i-1]+1);if(y>t){v=Math.min(v,dist[i-w]+1);if(x>l)v=Math.min(v,dist[i-w-1]+1);if(x<r)v=Math.min(v,dist[i-w+1]+1);}dist[i]=v;}
+ for(let y=b;y>=t;y--)for(const [lo,hi] of rows[y>>TILE_SHIFT])for(let x=hi;x>=lo;x--){let i=y*w+x,v=dist[i];if(x<r)v=Math.min(v,dist[i+1]+1);if(y<b){v=Math.min(v,dist[i+w]+1);if(x>l)v=Math.min(v,dist[i+w-1]+1);if(x<r)v=Math.min(v,dist[i+w+1]+1);}dist[i]=v;}
  const diff=i=>Math.max(Math.abs(source[i*4]-returned[i*4]),Math.abs(source[i*4+1]-returned[i*4+1]),Math.abs(source[i*4+2]-returned[i*4+2]));
  const hist=new Uint32Array(256);let count=0;
- for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){let i=y*w+x,d=dist[i];if(d>maxHalo&&d<=radius){hist[diff(i)]++;count++;}}
+ for(let y=t;y<=b;y++)for(const [lo,hi] of rows[y>>TILE_SHIFT])for(let x=lo;x<=hi;x++){let i=y*w+x,d=dist[i];if(d>maxHalo&&d<=radius){hist[diff(i)]++;count++;}}
  let noise=0,s=0;for(let k=0;k<256;k++){s+=hist[k];if(s>count/2){noise=k;break;}}
  const threshold=Math.max(8,noise+6),tot=new Uint32Array(maxHalo+1),hits=new Uint32Array(maxHalo+1);
- for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){let i=y*w+x,d=dist[i];if(d&&d<=maxHalo){tot[d]++;if(diff(i)>=threshold)hits[d]++;}}
+ for(let y=t;y<=b;y++)for(const [lo,hi] of rows[y>>TILE_SHIFT])for(let x=lo;x<=hi;x++){let i=y*w+x,d=dist[i];if(d&&d<=maxHalo){tot[d]++;if(diff(i)>=threshold)hits[d]++;}}
  const rates=Array.from(tot,(v,i)=>v?hits[i]/v:0);let guard=0;
  if(noise>=8||rates.slice(1,5).some(v=>v>=.03)){guard=Math.min(4,maxHalo);for(let d=1;d<=maxHalo;d++)if(rates[d]>=.03)guard=Math.max(guard,d);}
  // A ring-wide signal selects only the distance budget. It does not prove
@@ -73,7 +106,7 @@ export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,e
    return n;
  }
  let hard=0;
- for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){
+ for(let y=t;y<=b;y++)for(const [lo,hi] of rows[y>>TILE_SHIFT])for(let x=lo;x<=hi;x++){
    if((dist[y*w+x]&127)!==1)continue;
    for(const [dx,dy] of directions){
     const n=stripWidth(x,y,dx,dy);if(!n)continue;
@@ -90,7 +123,7 @@ export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,e
     }
    }
  }
- for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){
+ for(let y=t;y<=b;y++)for(const [lo,hi] of rows[y>>TILE_SHIFT])for(let x=lo;x<=hi;x++){
    const i=y*w+x;if(dist[i]!==1)continue;const a=strength(i);if(!a)continue;
    let seed=false;neighbors(i,j=>{if(dist[j]===0&&solid(j))seed=true;});
    if(seed)write(i,1,frontier);

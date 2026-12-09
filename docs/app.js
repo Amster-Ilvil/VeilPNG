@@ -1,21 +1,21 @@
-import {showWorkspace} from "./studio.mjs?v=1.1.0";
+import {showWorkspace} from "./studio.mjs?v=web-audit-03";
 import {snapshotFile,snapshotInputs,readableError} from "./local-file.mjs?v=1.0";
 import {exportFilename} from "./naming.mjs?v=1.0";
 import {maskFor,redactRGBA,zipStore} from "./core.mjs?v=1.0";
 import {sourceHash,maskRecord,loadMaskRecord,restoreRGBA} from "./return-core.mjs?v=1.0";
 import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,reviewedPages,invalidateReferenceReview} from "./pairing.mjs?v=web-audit-01";
-import {projectRecord,matchProject,validRole,checkpoint} from "./project.mjs?v=web-audit-01";
+import {validRole,checkpoint,validateWorkspaceRecord} from "./project.mjs?v=web-audit-03";
 import {registerGray,toPixels,invert,transform,transferMask} from "./registration.mjs?v=1.0.3";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=web-audit-01";
 import {verifiedFrameResize,frameMatrix,preferFrameResize,verifiedNormalizedFrame} from "./frame-resize.mjs?v=1.1.2-frame1";
-import {readPublicZip} from "./zip-read.mjs?v=1.0";
+import {readPublicZip} from "./zip-read.mjs?v=web-audit-03";
 import {bilingual,opposite,makeLink,linkFor,other,mappedOp,snapshot,applySnapshot,exportPlan,hasMask} from "./bilingual.mjs?v=1.0";
-import {workspaceRecord,restoreLinks,makePrivateBundle,unpackPrivateBundle,roleFromPublicName} from "./workspace.mjs?v=web-audit-01";
+import {workspaceRecord,restoreWorkspace,makePrivateBundle,unpackPrivateBundle,roleFromPublicName} from "./workspace.mjs?v=web-audit-03";
 import {webpDimensions} from "./webp.mjs?v=1.0";
 import {rectanglePlan} from "./local-rect.mjs?v=1.0.2";
 import {matchPatchTone} from "./tone.mjs?v=1.0";
 import {alignPatchContext} from "./patch-geometry.mjs?v=1.0";
-import {restoreBoundary,preserveOutsideMask,boundaryOptions,boundedWriteMask} from "./return-boundary.mjs?v=web-audit-01";
+import {restoreBoundary,preserveOutsideMask,boundaryOptions,boundedWriteMask} from "./return-boundary.mjs?v=web-audit-03";
 import {preferPairedReference} from "./paired-reference.mjs?v=1.0";
 
 import {verifiedOriginal} from "./original-export.mjs?v=1.0";
@@ -393,12 +393,26 @@ $("autosave").onchange=()=>{
   }else{revision++;pending=false;cpStatus("已停止自动保存；已有备份仍保留，可点击删除浏览器备份。");}
 };
 window.addEventListener("beforeunload",e=>{if(pages.some(marked)&&(!$("autosave").checked||pending)){e.preventDefault();e.returnValue="";}});
+// The first preview must be decodable before we give up the live workspace.
+async function activateWorkspace(next){
+ const fresh=await decode(next.pages[0].file),old={pages,links,index,bitmap};
+ pages=next.pages;links=next.links;index=0;bitmap=fresh;
+ try{render();}catch(e){
+  fresh.close();({pages,links,index,bitmap}=old);
+  if(bitmap){render();if(pairIsCurrent(current()))await showPair(current());}
+  else{clearRestored();count=0;ui.stack.hidden=true;ui.empty.hidden=false;}
+  throw e;
+ }
+ clearAlignment();if(old.bitmap)old.bitmap.close();
+}
 $("resumeProject").onclick=()=>run(async()=>{
   await saveChain.catch(()=>{});const saved=await checkpoint("get");
   if(!saved?.record||!Array.isArray(saved.files)||saved.files.length>32||saved.files.reduce((n,f)=>n+(f?.size||0),0)>TOTAL)throw Error("没有可恢复的本地备份");
-  if(pages.length&&!confirm("恢复备份将替换当前队列，继续？"))return;
+  validateWorkspaceRecord(saved.record);
   const staged=[];for(const f of saved.files){if(!(f instanceof File))throw Error("本地备份文件无效");staged.push(await newPage(f));}
-  const matched=matchProject(saved.record,staged,{ordered:true}),restoredLinks=restoreLinks(saved.record,matched);links=restoredLinks;pages=matched;await select(0);cpStatus("已恢复全部原图、分组和选区；请重新导入回传图。");
+  const restored=restoreWorkspace(saved.record,staged);
+  if(pages.length&&!confirm("恢复备份将替换当前队列，继续？"))return;
+  await activateWorkspace(restored);revision++;pending=false;savedRevision=-1;cpStatus("已恢复全部原图、分组和选区；请重新导入回传图。");
 });
 $("deleteCheckpoint").onclick=()=>run(async()=>{
   if(!confirm("删除浏览器保存的原图和选区备份？不会删除你的本地文件。"))return;
@@ -417,17 +431,10 @@ $("downloadOriginal").onclick=()=>run(async()=>{
   download(r.file,r.name);status("原文件 SHA-256 已校验，已请求无损下载。请确认浏览器保存成功。");
 });
 $("projectFile").onchange=()=>{const picked=$("projectFile").files[0];$("projectFile").value="";if(!picked)return;run(async()=>{
- const f=await snapshotFile(picked,/\.zip$/i.test(picked.name)?128*1024*1024:64*1024*1024);
- let staged,newLinks;
- if(/\.zip$/i.test(f.name)){
-  const result=await unpackPrivateBundle(f,newPage);staged=result.pages;newLinks=result.links;
- }else{
-  if(f.size>64*1024*1024)throw Error("项目记录超限");
-  if(!pages.length)throw Error("旧 JSON 不含原图：请先导入全部原图，或打开新版私人工程 ZIP");
-  const r=JSON.parse(await f.text());staged=matchProject(r,pages);newLinks=restoreLinks(r,staged);
- }
+ if(!/\.zip$/i.test(picked.name))throw Error("私人完整工程仅支持 ZIP，不再导入独立项目 JSON。单页遮盖 JSON 请使用「导入遮盖记录」。");
+ const f=await snapshotFile(picked,128*1024*1024),restored=await unpackPrivateBundle(f,newPage);
  if(pages.length&&!confirm("替换当前工程？"))return;
- links=newLinks;pages=staged;await select(0);markDirty();status("工程已恢复，原图哈希通过；已保存的中日配准关系已恢复，请检查后确认。");
+ await activateWorkspace(restored);markDirty();status("工程已恢复，原图哈希通过；已保存的中日配准关系已恢复，请检查后确认。");
 });};
 $("pageRole").onchange=()=>{if(current()){clearReferenceReview(linkFor(links,current()));links=links.filter(l=>l.source!==current()&&l.target!==current());current().role=validRole($("pageRole").value);refreshPartner();controls();markDirty();}};
 function grayThumbnail(source,sharedWidth){
