@@ -1,3 +1,4 @@
+import {preserveCrossingInk} from './return-stroke.mjs?v=1.5-seam4';
 import {matchHalftoneEdge} from "./halftone-edge.mjs?v=1.5-seam3";
 import {restoreScreenedRim} from "./screened-rim.mjs?v=1.5-seam3";
 import {restoreTransferEdges} from "./edge-transfer.mjs?v=1.5-seam2";
@@ -201,7 +202,8 @@ export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,e
  changed+=transfer.changed;rim+=transfer.changed;halo=Math.max(halo,transfer.radius);
  const screened=restoreScreenedRim(source,returned,out,mask,w,h,shade,Math.min(limit,2));
  changed+=screened.changed;rim+=screened.changed;halo=Math.max(halo,screened.radius);
- return {data:out,core,halo,feather:halo?feather:0,changed,rim,noise,texture:texture(),warning:!!hard||guard===maxHalo||!changed};
+ const preservedInk=preserveCrossingInk(source,returned,out,mask,w,h,shade,limit,{top:t,bottom:b,rows,shift:TILE_SHIFT});
+ return {data:out,core,halo,feather:halo?feather:0,changed:Math.max(0,changed-preservedInk),rim,preservedInk,noise,texture:texture(),warning:!!hard||guard===maxHalo||!changed};
 }
 
 // Final write-domain guard: keep the returned image byte-for-byte outside the mapped mask.
