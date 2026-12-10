@@ -5,7 +5,7 @@ import {maskFor,redactRGBA,zipStore} from "./core.mjs?v=web-audit-04";
 import {sourceHash,maskRecord,loadMaskRecord,restoreRGBA} from "./return-core.mjs?v=web-audit-04";
 import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,reviewedPages,invalidateReferenceReview} from "./pairing.mjs?v=web-audit-01";
 import {validRole,checkpoint,validateWorkspaceRecord} from "./project.mjs?v=web-audit-04";
-import {registerGray,toPixels,invert,transform,transferMask,canvasPixelTransform} from "./registration.mjs?v=1.5-seam2";
+import {registerGray,toPixels,invert,transform,transferMask,canvasPixelTransform} from "./registration.mjs?v=1.5-seam3";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=web-audit-01";
 import {verifiedReturnFrame} from "./verified-return-frame.mjs?v=1.5";
 import {verifiedFrameResize,frameMatrix,preferFrameResize,verifiedNormalizedFrame} from "./frame-resize.mjs?v=1.1.2-frame1";
@@ -16,7 +16,7 @@ import {webpDimensions} from "./webp.mjs?v=1.0";
 import {rectanglePlan} from "./local-rect.mjs?v=1.0.2";
 import {matchPatchTone} from "./tone.mjs?v=1.0";
 import {alignPatchContext} from "./patch-geometry.mjs?v=1.0";
-import {restoreBoundary,preserveOutsideMask,boundaryOptions,boundedWriteMask} from "./return-boundary.mjs?v=1.5-seam2";
+import {restoreBoundary,preserveOutsideMask,boundaryOptions,boundedWriteMask} from "./return-boundary.mjs?v=1.5-seam3";
 import {preferPairedReference} from "./paired-reference.mjs?v=1.0";
 
 import {verifiedOriginal} from "./original-export.mjs?v=1.0";
@@ -98,10 +98,10 @@ ui.exportAll.onclick=()=>run(async()=>{
  download(new Blob(zipStore(entries),{type:"application/zip"}),"veilpng_CN_JP_redacted.zip");status("已生成一个公开 ZIP，包含 "+entries.length+" 张遮盖 PNG；私人完整工程单独保存。"+polygonNotice(plan.map(v=>v.page)));
 });
 
-function selectedBoundary(pad=Infinity){return boundaryOptions($("fringeCleanup").checked,$("edgeHalo").value,$("edgeFeather").value,pad);}
+function selectedBoundary(pad=Infinity){const b=boundaryOptions($("fringeCleanup").checked,$("edgeHalo").value,$("edgeFeather").value,pad);return {...b,matchTexture:!b.exact&&$("halftoneMatch").checked};}
 function syncBoundaryControls(){
  const opts=selectedBoundary();
- for(const id of ["edgeHalo","edgeFeather","edgePreset"])$(id).disabled=busy||opts.exact;
+ for(const id of ["edgeHalo","edgeFeather","edgePreset","halftoneMatch"])$(id).disabled=busy||opts.exact;
  $("edgeBudget").textContent=opts.exact?"严格保护 · 0 px":"选区外上限 "+(opts.maxHalo+opts.feather)+" px";
 }
 function syncReturnControls(){
@@ -221,7 +221,7 @@ async function composeUsingSource(p,source,returnedFile){
            ref.data.set(merged.data);
            const halo=merged.halo+merged.feather;
            ctx.putImageData(ref,dst[0]-pad,dst[1]-pad,pad-halo,pad-halo,dw+2*halo,dh+2*halo);
-           tones.push({applied:tone.applied,geometry:geo.applied,before:tone.before,after:tone.after,contextCorrelation:geo.after,fringe:merged.changed,join:merged.rim||0,warning:rect.inferredEdge!==undefined||merged.warning||tone.after===null||tone.after>18});
+           tones.push({applied:tone.applied,geometry:geo.applied,before:tone.before,after:tone.after,contextCorrelation:geo.after,fringe:merged.changed,join:merged.rim||0,texture:merged.texture||0,warning:rect.inferredEdge!==undefined||merged.warning||tone.after===null||tone.after>18});
          }finally{patch.width=patch.height=1;}
        }n+=dw*dh;
      }}finally{original.width=original.height=1;}
@@ -248,7 +248,7 @@ async function composeUsingSource(p,source,returnedFile){
    const original=x.getImageData(0,0,c.width,c.height);
    x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(b,0,0);
    const returned=x.getImageData(0,0,c.width,c.height),merged=restoreBoundary(original.data,returned.data,mask,c.width,c.height,settings);
-   returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,tones:[{fringe:merged.changed,join:merged.rim||0,warning:merged.warning||(!rects&&!r.gridVerified)}]};
+   returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,tones:[{fringe:merged.changed,join:merged.rim||0,texture:merged.texture||0,warning:merged.warning||(!rects&&!r.gridVerified)}]};
  }finally{b.close();c.width=c.height=1;}
 }
 async function composePair(p,source,returnedFile){
@@ -274,7 +274,7 @@ async function boundaryChanged(id){
  clearRestored();if(pairIsCurrent(current()))await showPair(current());
  status("恢复选项已修改，请重新恢复并检查。");
 }
-for(const id of ["pairedReference","fringeCleanup","edgeHalo","edgeFeather"])$(id).onchange=()=>run(async()=>{
+for(const id of ["pairedReference","fringeCleanup","edgeHalo","edgeFeather","halftoneMatch"])$(id).onchange=()=>run(async()=>{
  if(id==="edgeHalo"||id==="edgeFeather"){
   const opts=selectedBoundary();$("edgeHalo").value=String(opts.maxHalo);$("edgeFeather").value=String(opts.feather);
   $("edgePreset").value="custom";
@@ -299,7 +299,7 @@ function presentPair(p,result){
   restoredURL=URL.createObjectURL(restoredBlob);returnedURL=URL.createObjectURL(result.alignedBlob||p.pair.file);
   $("restoredImage").src=restoredURL;$("restoredImage").hidden=false;$("restoreWaiting").hidden=true;$("returnedImage").src=returnedURL;
   $("returnPreview").hidden=false;applyCompareZoom();
-  status("恢复 "+result.n+" 像素 · "+(result.sourceLabel||"对应原图")+(result.referenceNote?" · "+result.referenceNote:"")+(result.tones?" · 窄边清理 "+result.tones.reduce((n,t)=>n+(t.fringe||0),0)+" 像素 · 接缝细线修正 "+result.tones.reduce((n,t)=>n+(t.join||0),0)+" 像素":"")+" · "+(result.localRects?"局部矩形 "+result.localRects+" 处":result.frameVerified?"整页横纵缩放校验（请仔细核对）":"全局映射（请仔细核对）")+(result.rects?.some(q=>q.inferredEdge!==undefined)?" · 存在几何估算边界，请核对接缝":"")+(result.tones?" · 色调校正 "+result.tones.filter(t=>t.applied).length+" 处 · 位移校正 "+result.tones.filter(t=>t.geometry).length+" 处"+(result.tones.some(t=>t.warning)?" · 注意：部分接缝仍不可靠，须人工检查":""):"")+" · 全局误差 "+result.median.toFixed(2)+" px；"+(pairIsApproved(p)?"已确认对应关系。":"请检查两图对应位置后确认。"));
+  status("恢复 "+result.n+" 像素 · "+(result.sourceLabel||"对应原图")+(result.referenceNote?" · "+result.referenceNote:"")+(result.tones?" · 窄边清理 "+result.tones.reduce((n,t)=>n+(t.fringe||0),0)+" 像素 · 接缝细线修正 "+result.tones.reduce((n,t)=>n+(t.join||0),0)+" 像素"+(result.tones.some(t=>t.texture)?" · 选区内网点过渡 "+result.tones.reduce((n,t)=>n+(t.texture||0),0)+" 像素":""):"")+" · "+(result.localRects?"局部矩形 "+result.localRects+" 处":result.frameVerified?"整页横纵缩放校验（请仔细核对）":"全局映射（请仔细核对）")+(result.rects?.some(q=>q.inferredEdge!==undefined)?" · 存在几何估算边界，请核对接缝":"")+(result.tones?" · 色调校正 "+result.tones.filter(t=>t.applied).length+" 处 · 位移校正 "+result.tones.filter(t=>t.geometry).length+" 处"+(result.tones.some(t=>t.warning)?" · 注意：部分接缝仍不可靠，须人工检查":""):"")+" · 全局误差 "+result.median.toFixed(2)+" px；"+(pairIsApproved(p)?"已确认对应关系。":"请检查两图对应位置后确认。"));
 }
 async function showPair(p){if(!pairIsCurrent(p))return;if(p.pair.composed){presentPair(p,await composePair(p,bitmap,p.pair.file));}else{clearRestored();const b=await decode(p.pair.file);try{compareWidth=b.width;}finally{b.close();}returnedURL=URL.createObjectURL(p.pair.file);$("returnedImage").src=returnedURL;$("returnPreview").hidden=false;applyCompareZoom();status("返回图已导入："+p.pair.file.name+"。点击恢复遮盖区域。");}}
 $("restoreCurrent").onclick=()=>run(async()=>{const p=current();if(!pairIsCurrent(p))throw Error("先导入对应返回图");const result=await composePair(p,bitmap,p.pair.file);p.pair.composed=true;setPairApproval(p,false);presentPair(p,result);showWorkspace("review");});

@@ -1,3 +1,5 @@
+import {matchHalftoneEdge} from "./halftone-edge.mjs?v=1.5-seam3";
+import {restoreScreenedRim} from "./screened-rim.mjs?v=1.5-seam3";
 import {restoreTransferEdges} from "./edge-transfer.mjs?v=1.5-seam2";
 const directions=[[1,0],[-1,0],[0,1],[0,-1]];
 // The largest permitted exterior search radius is 36 pixels. A marked
@@ -25,7 +27,7 @@ function boundaryRows(occupied,nx,ny,l,t,r,b){
  return rows;
 }
 // Bounded adaptive guard + smoothstep; configurable web restoration.
-export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,exact=false}={}){
+export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,exact=false,matchTexture=false}={}){
  if(source.length!==w*h*4||returned.length!==source.length||mask.length!==w*h||!Number.isInteger(maxHalo)||!Number.isInteger(feather)||maxHalo<1||maxHalo>24||feather<0||feather>12)throw Error('Invalid boundary input');
  const n=w*h,out=new Uint8ClampedArray(returned),dist=new Uint8Array(n),radius=maxHalo+Math.max(1,feather);dist.fill(radius+1);
  const nx=Math.ceil(w/TILE),ny=Math.ceil(h/TILE),occupied=exact?null:new Uint8Array(nx*ny);
@@ -59,7 +61,8 @@ export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,e
  // that every difference in that ring is a seam: returned lettering and
  // bubble outlines can sit a single clean pixel away from the cover.
  const shade=darkCore/core>=.88?0:lightCore/core>=.88?255:null;
- if(!guard||!count||shade===null)return {data:out,core,halo:0,feather:0,changed:0,noise,warning:!!guard};
+ const texture=()=>matchTexture?matchHalftoneEdge(source,returned,out,mask,w,h).changed:0;
+ if(!guard||!count||shade===null)return {data:out,core,halo:0,feather:0,changed:0,noise,texture:texture(),warning:!!guard};
  const limit=guard+feather;
  // Estimate opacity against the observed black/white cover. Full-strength ink,
  // new colours, unrelated exposure changes and alpha edits are not fringe.
@@ -196,7 +199,9 @@ export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,e
  }
  const transfer=restoreTransferEdges(source,returned,out,mask,w,h,shade,Math.min(limit,2));
  changed+=transfer.changed;rim+=transfer.changed;halo=Math.max(halo,transfer.radius);
- return {data:out,core,halo,feather:halo?feather:0,changed,rim,noise,warning:!!hard||guard===maxHalo||!changed};
+ const screened=restoreScreenedRim(source,returned,out,mask,w,h,shade,Math.min(limit,2));
+ changed+=screened.changed;rim+=screened.changed;halo=Math.max(halo,screened.radius);
+ return {data:out,core,halo,feather:halo?feather:0,changed,rim,noise,texture:texture(),warning:!!hard||guard===maxHalo||!changed};
 }
 
 // Final write-domain guard: keep the returned image byte-for-byte outside the mapped mask.
