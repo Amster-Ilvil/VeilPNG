@@ -19,6 +19,12 @@ function features(g,w,h){
 function matches(a,b){const out=[];for(const p of a){let d1=Infinity,d2=Infinity,best=null;for(const q of b){let d=0;for(let k=0;k<p.d.length;k++){const t=p.d[k]-q.d[k];d+=t*t;}if(d<d1){d2=d1;d1=d;best=q;}else if(d<d2)d2=d;}if(best&&d1<0.55&&d1<.75*d2)out.push([p,best]);}return out;}
 function fit(ps){let x=0,y=0,u=0,v=0;for(const [p,q] of ps){x+=p.x;y+=p.y;u+=q.x;v+=q.y;}x/=ps.length;y/=ps.length;u/=ps.length;v/=ps.length;let den=0,a=0,b=0;for(const [p,q] of ps){const dx=p.x-x,dy=p.y-y,du=q.x-u,dv=q.y-v;den+=dx*dx+dy*dy;a+=dx*du+dy*dv;b+=dx*dv-dy*du;}if(den<1)throw Error('对应点分布不足');a/=den;b/=den;return [a,b,u-a*x+b*y,v-b*x-a*y];}
 export function transform(m,x,y){return [m[0]*x+(m[4]??-m[1])*y+m[2],m[1]*x+(m[5]??m[0])*y+m[3]];}
+// Feature and mask transforms use integer pixel indices as samples. Canvas
+// instead transforms pixel corners: convert the translation, not the fit.
+export function canvasPixelTransform(m){
+  const [a,b,tx,ty]=m,c=m[4]??-b,d=m[5]??a;
+  return [a,b,c,d,tx+(1-a-c)/2,ty+(1-b-d)/2];
+}
 export function registerGray(a,b,includePoints=false){
   if(a.w<30||b.w<30||a.h!==b.h||a.h>800||a.w>1600||b.w>1600||a.data.length!==a.w*a.h||b.data.length!==b.w*b.h)throw Error('配准缩略图无效');
   const pairs=matches(features(a.data,a.w,a.h),features(b.data,b.w,b.h));let best=[];const limit=Math.min(pairs.length,160);

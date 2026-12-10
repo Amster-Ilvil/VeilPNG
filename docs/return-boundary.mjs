@@ -1,3 +1,4 @@
+import {restoreTransferEdges} from "./edge-transfer.mjs?v=1.5-seam2";
 const directions=[[1,0],[-1,0],[0,1],[0,-1]];
 // The largest permitted exterior search radius is 36 pixels. A marked
 // 64×64 tile and its eight neighbours therefore contain *every* pixel
@@ -134,7 +135,68 @@ export function restoreBoundary(source,returned,mask,w,h,{maxHalo=16,feather=8,e
      neighbors(j,i=>{if(dist[i]!==d)return;const a=strength(i);if(a&&a<=prev+10)write(i,d,next);});
    }frontier=next;
  }
- return {data:out,core,halo,feather:halo?feather:0,changed,noise,warning:!!hard||guard===maxHalo||!changed};
+ // A JPEG can carry a very dark, almost opaque 1-pixel rim (opacity
+ // > .8 but not within 6 levels of the cover). Existing hard-strip and
+ // attenuation tests both intentionally exclude that range. Infer the
+ // background from the returned image, not from an unverified wide halo.
+ // Support must persist along a substantial straight side of the mask;
+ // a nearby rule separated by even a single unmodified pixel isn't a rim.
+ let rim=0;
+ const flat=(a,b,v)=>Math.max(Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1]),Math.abs(a[2]-b[2]))<=v;
+ const rgb=(buf,i)=>buf.subarray(i*4,i*4+3);
+ for(let y=t;y<=b;y++)for(const [lo,hi] of rows[y>>TILE_SHIFT])for(let x=lo;x<=hi;x++){
+   if((dist[y*w+x]&127)!==1)continue;
+   for(const [dx,dy] of directions){
+     if(!backed(x,y,dx,dy))continue;
+     const tx=dy===0?0:1,ty=dx===0?0:1;
+     if(backed(x-tx,y-ty,dx,dy))continue;
+     let len=1;while(backed(x+len*tx,y+len*ty,dx,dy))len++;
+     if(len<32)continue;
+     const records=[];
+     for(let k=0;k<len;k++){
+       const u=x+k*tx,v=y+k*ty;if(!inside(u+3*dx,v+3*dy))continue;
+       const i=v*w+u,step=dy*w+dx;
+       if(mask[i+step]||mask[i+2*step]||mask[i+3*step])continue;
+       const ref=rgb(source,i),observed=rgb(returned,i),near=rgb(returned,i+step),far=rgb(returned,i+2*step);
+       // Independent source + returned-side agreement. Avoid restoring
+       // shifted line art, altered glyphs or transparent samples.
+       if(!flat(near,far,10)||!flat(near,rgb(returned,i+3*step),14)||!flat(ref,near,60)
+          ||!flat(ref,rgb(source,i+step),28)||source[4*i+3]!==returned[4*i+3])continue;
+       let c=0;for(let j=1;j<3;j++)if(Math.abs(near[j]-shade)>Math.abs(near[c]-shade))c=j;
+       const span=shade-near[c],d=observed[c]-near[c],alpha=d/span;
+       if(Math.abs(span)<36||Math.abs(d)<10||!(alpha>=.045&&alpha<=1.02))continue;
+       if(![0,1,2].every(j=>Math.abs(observed[j]-near[j]-(shade-near[j])*alpha)<=Math.max(7,Math.abs(d)*.1)))continue;
+       records.push({i,near,k,alpha});
+     }
+     // Row-to-row cover residuals must agree on occupancy. Estimate this
+     // against returned-side background, which may deliberately differ in
+     // brightness from the scanned source. The test is local so that a
+     // textured half of a side does not veto a long flat segment elsewhere.
+     if(records.length<12)continue;
+     for(let j=0;j<records.length;j++){
+       const {i,near,k,alpha}=records[j];let lo=j,hi=j;
+       while(lo>0&&records[lo-1].k>=k-16)lo--;
+       while(hi+1<records.length&&records[hi+1].k<=k+16)hi++;
+       if(hi-lo+1<12||records[hi].k-records[lo].k<12)continue;
+       // Solid or near-solid ink is indistinguishable from an attached
+       // stroke locally. Demand corroboration away from the current run.
+       if(alpha>.75&&(records.length<len*.35||records[records.length-1].k-records[0].k<len*.65))continue;
+       const values=[];for(let a=lo;a<=hi;a++)values.push(records[a].alpha);
+       values.sort((x,y)=>x-y);const med=values[Math.floor(values.length/2)];
+       if(Math.abs(alpha-med)>Math.max(.09,.23*med))continue;
+       if(values.filter(v=>Math.abs(v-med)<=Math.max(.09,.23*med)).length<.65*values.length)continue;
+       const p=4*i;
+       // Never worsen an existing correction on a translated flat field.
+       if(flat(rgb(out,i),near,4))continue;
+       if(!(dist[i]&128)){dist[i]|=128;changed++;}
+       out[p]=near[0];out[p+1]=near[1];out[p+2]=near[2];
+       rim++;halo=Math.max(halo,1);
+     }
+   }
+ }
+ const transfer=restoreTransferEdges(source,returned,out,mask,w,h,shade,Math.min(limit,2));
+ changed+=transfer.changed;rim+=transfer.changed;halo=Math.max(halo,transfer.radius);
+ return {data:out,core,halo,feather:halo?feather:0,changed,rim,noise,warning:!!hard||guard===maxHalo||!changed};
 }
 
 // Final write-domain guard: keep the returned image byte-for-byte outside the mapped mask.

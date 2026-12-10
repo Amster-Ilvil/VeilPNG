@@ -5,7 +5,7 @@ import {maskFor,redactRGBA,zipStore} from "./core.mjs?v=web-audit-04";
 import {sourceHash,maskRecord,loadMaskRecord,restoreRGBA} from "./return-core.mjs?v=web-audit-04";
 import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,reviewedPages,invalidateReferenceReview} from "./pairing.mjs?v=web-audit-01";
 import {validRole,checkpoint,validateWorkspaceRecord} from "./project.mjs?v=web-audit-04";
-import {registerGray,toPixels,invert,transform,transferMask} from "./registration.mjs?v=web-audit-04";
+import {registerGray,toPixels,invert,transform,transferMask,canvasPixelTransform} from "./registration.mjs?v=1.5-seam2";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=web-audit-01";
 import {verifiedReturnFrame} from "./verified-return-frame.mjs?v=1.5";
 import {verifiedFrameResize,frameMatrix,preferFrameResize,verifiedNormalizedFrame} from "./frame-resize.mjs?v=1.1.2-frame1";
@@ -16,7 +16,7 @@ import {webpDimensions} from "./webp.mjs?v=1.0";
 import {rectanglePlan} from "./local-rect.mjs?v=1.0.2";
 import {matchPatchTone} from "./tone.mjs?v=1.0";
 import {alignPatchContext} from "./patch-geometry.mjs?v=1.0";
-import {restoreBoundary,preserveOutsideMask,boundaryOptions,boundedWriteMask} from "./return-boundary.mjs?v=web-audit-03";
+import {restoreBoundary,preserveOutsideMask,boundaryOptions,boundedWriteMask} from "./return-boundary.mjs?v=1.5-seam2";
 import {preferPairedReference} from "./paired-reference.mjs?v=1.0";
 
 import {verifiedOriginal} from "./original-export.mjs?v=1.0";
@@ -221,7 +221,7 @@ async function composeUsingSource(p,source,returnedFile){
            ref.data.set(merged.data);
            const halo=merged.halo+merged.feather;
            ctx.putImageData(ref,dst[0]-pad,dst[1]-pad,pad-halo,pad-halo,dw+2*halo,dh+2*halo);
-           tones.push({applied:tone.applied,geometry:geo.applied,before:tone.before,after:tone.after,contextCorrelation:geo.after,fringe:merged.changed,join:0,warning:rect.inferredEdge!==undefined||merged.warning||tone.after===null||tone.after>18});
+           tones.push({applied:tone.applied,geometry:geo.applied,before:tone.before,after:tone.after,contextCorrelation:geo.after,fringe:merged.changed,join:merged.rim||0,warning:rect.inferredEdge!==undefined||merged.warning||tone.after===null||tone.after>18});
          }finally{patch.width=patch.height=1;}
        }n+=dw*dh;
      }}finally{original.width=original.height=1;}
@@ -244,11 +244,11 @@ async function composeUsingSource(p,source,returnedFile){
    // Use the validated global transform when local solid bounds cannot be measured (e.g. page edge).
    const mask=projectedMask(maskFor(source.width,source.height,p.ops),source.width,source.height,b.width,b.height,m);
    c.width=b.width;c.height=b.height;const x=c.getContext("2d",{alpha:false,willReadFrequently:true});
-   x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);if(r.frameVerified)x.setTransform(m[0],0,0,m[5],0,0);else x.setTransform(m[0],m[1],-m[1],m[0],m[2],m[3]);x.drawImage(source,0,0);x.setTransform(1,0,0,1,0,0);
+   x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.setTransform(...canvasPixelTransform(m));x.drawImage(source,0,0);x.setTransform(1,0,0,1,0,0);
    const original=x.getImageData(0,0,c.width,c.height);
    x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(b,0,0);
    const returned=x.getImageData(0,0,c.width,c.height),merged=restoreBoundary(original.data,returned.data,mask,c.width,c.height,settings);
-   returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,tones:[{fringe:merged.changed,warning:merged.warning||(!rects&&!r.gridVerified)}]};
+   returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,tones:[{fringe:merged.changed,join:merged.rim||0,warning:merged.warning||(!rects&&!r.gridVerified)}]};
  }finally{b.close();c.width=c.height=1;}
 }
 async function composePair(p,source,returnedFile){
