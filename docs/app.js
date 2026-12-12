@@ -16,7 +16,9 @@ import {webpDimensions} from "./webp.mjs?v=1.0";
 import {rectanglePlan} from "./local-rect.mjs?v=1.0.2";
 import {hasChangedCoverLayout} from "./cover-consistency.mjs?v=1.5-seam6";
 import {restoreCanvasEdgeSliver} from "./canvas-edge-sliver.mjs?v=1.5-seam6";
-import {restoreInterMaskSliver} from "./inter-mask-sliver.mjs?v=1.5-seam5";
+import {restoreInterMaskSliver} from "./inter-mask-sliver.mjs?v=1.5-seam7";
+import {matchScreenTransition} from "./screen-transition.mjs?v=1.5-seam7";
+import {closeProjectedBorder,settleResidualRim} from "./residual-rim.mjs?v=1.5-seam7";
 import {matchContextTone,matchEdgeTone} from "./context-tone.mjs?v=1.5-seam5";
 import {matchPatchTone} from "./tone.mjs?v=1.0";
 import {alignPatchContext} from "./patch-geometry.mjs?v=1.0";
@@ -102,10 +104,10 @@ ui.exportAll.onclick=()=>run(async()=>{
  download(new Blob(zipStore(entries),{type:"application/zip"}),"veilpng_CN_JP_redacted.zip");status("已生成一个公开 ZIP，包含 "+entries.length+" 张遮盖 PNG；私人完整工程单独保存。"+polygonNotice(plan.map(v=>v.page)));
 });
 
-function selectedBoundary(pad=Infinity){const b=boundaryOptions($("fringeCleanup").checked,$("edgeHalo").value,$("edgeFeather").value,pad);return {...b,contextTone:!b.exact&&$("contextTone").checked,matchTexture:!b.exact&&$("halftoneMatch").checked};}
+function selectedBoundary(pad=Infinity){const b=boundaryOptions($("fringeCleanup").checked,$("edgeHalo").value,$("edgeFeather").value,pad);return {...b,contextTone:!b.exact&&$("contextTone").checked,matchTexture:!b.exact&&$("halftoneMatch").checked,screenTransition:!b.exact&&$("screenTransition").checked&&!$("halftoneMatch").checked};}
 function syncBoundaryControls(){
  const opts=selectedBoundary();
- for(const id of ["edgeHalo","edgeFeather","edgePreset","contextTone","halftoneMatch"])$(id).disabled=busy||opts.exact;
+ for(const id of ["edgeHalo","edgeFeather","edgePreset","contextTone","screenTransition","halftoneMatch"])$(id).disabled=busy||opts.exact;
  $("edgeBudget").textContent=opts.exact?"严格保护 · 0 px":"选区外上限 "+(opts.maxHalo+opts.feather)+" px";
 }
 function syncReturnControls(){
@@ -223,14 +225,15 @@ async function composeUsingSource(p,source,returnedFile){
            px.drawImage(original,src[0]-pad*sw/dw,src[1]-pad*sh/dh,sw+2*pad*sw/dw,sh+2*pad*sh/dh,0,0,patch.width,patch.height);
            const sourcePixels=px.getImageData(0,0,patch.width,patch.height),ref=ctx.getImageData(dst[0]-pad,dst[1]-pad,patch.width,patch.height);
            const geo=alignPatchContext(sourcePixels.data,ref.data,patch.width,patch.height,pad);
-           const tone=matchPatchTone(geo.data,ref.data,patch.width,patch.height,pad,true);
+           const tone=settings.contextTone?matchPatchTone(geo.data,ref.data,patch.width,patch.height,pad,true):{data:geo.data,applied:false,before:null,after:null};
            const localMask=maskFor(patch.width,patch.height,[{kind:"rect",a:[pad,pad],b:[pad+dw-1,pad+dh-1]}]);
            const localSettings=selectedBoundary(pad);
            const merged=restoreBoundary(tone.data,ref.data,localMask,patch.width,patch.height,localSettings);
+           if(localSettings.screenTransition)merged.texture=matchScreenTransition(tone.data,ref.data,merged.data,localMask,patch.width,patch.height);
            ref.data.set(merged.data);
            const halo=merged.halo+merged.feather;
            ctx.putImageData(ref,dst[0]-pad,dst[1]-pad,pad-halo,pad-halo,dw+2*halo,dh+2*halo);
-           tones.push({applied:tone.applied,geometry:geo.applied,before:tone.before,after:tone.after,contextCorrelation:geo.after,fringe:merged.changed,join:merged.rim||0,texture:merged.texture||0,warning:rect.inferredEdge!==undefined||merged.warning||tone.after===null||tone.after>18});
+           tones.push({applied:tone.applied,geometry:geo.applied,before:tone.before,after:tone.after,contextCorrelation:geo.after,fringe:merged.changed,join:merged.rim||0,texture:merged.texture||0,warning:rect.inferredEdge!==undefined||merged.warning||(settings.contextTone&&(tone.after===null||tone.after>18))});
          }finally{patch.width=patch.height=1;}
        }n+=dw*dh;
      }}finally{original.width=original.height=1;}
@@ -251,7 +254,8 @@ async function composeUsingSource(p,source,returnedFile){
      return {blob:await png(c),n,width:b.width,median:r.pixelMedian,localRects:rects.length,rects,tones};
    }
    // Use the validated global transform when local solid bounds cannot be measured (e.g. page edge).
-   const mask=projectedMask(maskFor(source.width,source.height,p.ops),source.width,source.height,b.width,b.height,m);
+   const sourceMask=maskFor(source.width,source.height,p.ops);
+   const mask=projectedMask(sourceMask,source.width,source.height,b.width,b.height,m);
    c.width=b.width;c.height=b.height;const x=c.getContext("2d",{alpha:false,willReadFrequently:true});
    x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.setTransform(...canvasPixelTransform(m));x.drawImage(source,0,0);x.setTransform(1,0,0,1,0,0);
    const original=x.getImageData(0,0,c.width,c.height);
@@ -260,9 +264,13 @@ async function composeUsingSource(p,source,returnedFile){
    const tone=settings.contextTone?matchContextTone(original.data,returned.data,mask,c.width,c.height):{data:original.data,changed:0};
    const local=settings.contextTone?matchEdgeTone(original.data,returned.data,mask,c.width,c.height,tone):{data:tone.data,changed:0};
    const merged=restoreBoundary(local.data,returned.data,mask,c.width,c.height,settings);
+   const budget=settings.maxHalo+settings.feather;
+   const residual=settings.contextTone?settleResidualRim(local.data,returned.data,merged.data,mask,c.width,c.height,p.shade,budget):0;
+   const border=settings.contextTone?closeProjectedBorder(original.data,returned.data,merged.data,mask,c.width,c.height,p.shade,budget,sourceMask,source.width,source.height,m):0;
    const gapRim=!strict&&settings.contextTone?restoreInterMaskSliver(original.data,returned.data,merged.data,mask,c.width,c.height,p.shade,settings.maxHalo+settings.feather):0;
    const frameRim=!strict&&settings.contextTone?restoreCanvasEdgeSliver(original.data,returned.data,merged.data,mask,c.width,c.height,p.shade,settings.maxHalo+settings.feather):0;
-   returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,tones:[{applied:!!local.changed,coreTone:local.changed,frameRim,fringe:merged.changed+gapRim,join:(merged.rim||0)+gapRim,texture:merged.texture||0,warning:merged.warning||(!rects&&!r.gridVerified)}]};
+   if(settings.screenTransition)merged.texture=matchScreenTransition(local.data,returned.data,merged.data,mask,c.width,c.height);
+   returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,tones:[{applied:!!local.changed,coreTone:local.changed,frameRim:frameRim+border,fringe:merged.changed+gapRim+residual,join:(merged.rim||0)+gapRim+residual,texture:merged.texture||0,warning:merged.warning||(!rects&&!r.gridVerified)}]};
  }finally{b.close();c.width=c.height=1;}
 }
 async function composePair(p,source,returnedFile){
@@ -288,7 +296,7 @@ async function boundaryChanged(id){
  clearRestored();if(pairIsCurrent(current()))await showPair(current());
  status("恢复选项已修改，请重新恢复并检查。");
 }
-for(const id of ["pairedReference","fringeCleanup","edgeHalo","edgeFeather","contextTone","halftoneMatch"])$(id).onchange=()=>run(async()=>{
+for(const id of ["pairedReference","fringeCleanup","edgeHalo","edgeFeather","contextTone","screenTransition","halftoneMatch"])$(id).onchange=()=>run(async()=>{
  if(id==="edgeHalo"||id==="edgeFeather"){
   const opts=selectedBoundary();$("edgeHalo").value=String(opts.maxHalo);$("edgeFeather").value=String(opts.feather);
   $("edgePreset").value="custom";

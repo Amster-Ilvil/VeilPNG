@@ -18,12 +18,30 @@ export function restoreInterMaskSliver(s,r,out,m,w,h,shade,budget){
    const n=width(x,y);if(!n||width(x-tx,y-ty)===n)continue;
    let len=1;while(width(x+len*tx,y+len*ty)===n)len++;
    if(len<40)continue;
-   const probes=new Uint8Array(len);
+   const probes=new Uint8Array(len),shifted=new Int8Array(len),profile=new Int8Array(len);
    for(let j=0;j<len;j++){
     const X=x+j*tx,Y=y+j*ty,i=Y*w+X;
     if(!valid(X-4*dx,Y-4*dy)||!valid(X+(n+3)*dx,Y+(n+3)*dy))continue;
     const backed=[-4,-3,n+2,n+3].every(k=>{const q=i+k*dn,p=q*4;return m[q]&&r[p+3]===255&&Math.max(Math.abs(r[p]-shade),Math.abs(r[p+1]-shade),Math.abs(r[p+2]-shade))<=24;});
     if(!backed)continue;
+    // A one-source-pixel slot can expand to two output pixels, then
+    // shift by ~1 px. JPEG chroma subsampling mixes *both* banks, so
+    // testing each RGB channel for a single opacity rejects even a
+    // uniform displaced stripe. Check the ordered luminance profile,
+    // require a matching colour peak INSIDE the adjacent mask, then
+    // require a long local consensus on the displacement direction.
+    if(n===2){
+     const lum=(buf,k)=>{const p=4*(i+k*dn);return Math.abs((buf[p]+2*buf[p+1]+buf[p+2])/4-shade);};
+     for(const dir of [1,-1]){
+      const peak=dir===1?2:-1,near=peak-dir,far=near-dir;
+      const a=lum(r,peak),b=lum(r,near),c=lum(r,far);
+      if(a<55||b<a*.38||b>a*.98||c>b*.47||lum(r,peak+dir)>a*.49||lum(r,far-dir)>a*.28)continue;
+      if([0,1].some(k=>s[4*(i+k*dn)+3]!==255||r[4*(i+k*dn)+3]!==255))continue;
+      profile[j]=dir;
+      if(![0,1].some(k=>[0,1,2].every(ch=>Math.abs(s[4*(i+k*dn)+ch]-r[4*(i+peak*dn)+ch])<=Math.max(25,a*.2))))continue;
+      shifted[j]=dir;
+     }
+    }
     const base=[s[i*4],s[i*4+1],s[i*4+2]],contrast=Math.max(...base.map(v=>Math.abs(v-shade)));
     if(contrast<60)continue;
     let best=256,maxInside=0,clean=true,tinted=false,peak=-1;
@@ -45,6 +63,26 @@ export function restoreInterMaskSliver(s,r,out,m,w,h,shade,budget){
      if(peak<0||peak>=n)probes[j]=2;
     }
    }
+   // Across a long corridor a real outline can briefly invalidate the
+   // flat-colour check. Continue only on rays that *independently* show
+   // the same displaced peak and attenuation, never through dark gaps.
+   const locked=new Uint8Array(len);
+   if(n===2&&len>=96)for(const dir of [-1,1]){
+    let votes=0;for(const d of shifted)if(d===dir)votes++;
+    if(votes<len*.48)continue;
+    for(let j=0;j<len;j++)if(profile[j]===dir){
+     const lo=Math.max(0,j-32),hi=Math.min(len,j+33);
+     let same=0,confirmed=0;
+     for(let k=lo;k<hi;k++){if(profile[k]===dir)same++;if(shifted[k]===dir)confirmed++;}
+     if(same>=(hi-lo)*.55&&confirmed>=8)locked[j]=1;
+    }
+   }
+   for(let j=0;j<len;j++){
+    const dir=shifted[j];if(!dir)continue;
+    const lo=Math.max(0,j-19),hi=Math.min(len,j+20);
+    let votes=0;for(let k=lo;k<hi;k++)if(shifted[k]===dir)votes++;
+    if(votes>=Math.max(14,(hi-lo)*.65))probes[j]=2;
+   }
    let hits=0,displaced=0;for(const v of probes){if(v)hits++;if(v===2)displaced++;}
    if(hits<24||displaced<16)continue;
    // A long side can cross several panels, lettering and texture. Validate
@@ -53,11 +91,11 @@ export function restoreInterMaskSliver(s,r,out,m,w,h,shade,budget){
    // because the rest of the page uses a different material.
    const count=new Uint32Array(len+1),spill=new Uint32Array(len+1);
    for(let j=0;j<len;j++){count[j+1]=count[j]+Number(!!probes[j]);spill[j+1]=spill[j]+Number(probes[j]===2);}
-   for(let j=2;j<len-2;j++)if(probes[j]&&probes[j-1]&&probes[j+1]&&(probes[j-2]||probes[j+2])){
+   for(let j=2;j<len-2;j++)if(locked[j]||probes[j]&&probes[j-1]&&probes[j+1]&&(probes[j-2]||probes[j+2])){
     const lo=Math.max(0,j-20),hi=Math.min(len,j+21),support=count[hi]-count[lo];
     const closeL=Math.max(0,j-7),closeH=Math.min(len,j+8);
     const repeated=displaced>=64&&displaced>=.8*hits&&count[closeH]-count[closeL]>=11&&spill[closeH]-spill[closeL]>=10;
-    if(!repeated&&(support<18||support<.60*(hi-lo)||spill[hi]-spill[lo]<Math.max(14,support*.60)))continue;
+    if(!locked[j]&&!repeated&&(support<18||support<.60*(hi-lo)||spill[hi]-spill[lo]<Math.max(14,support*.60)))continue;
     const i=(y+j*ty)*w+x+j*tx;
     for(let k=0;k<n;k++){const p=(i+k*dn)*4;let diff=false;for(let c=0;c<3;c++){if(out[p+c]!==s[p+c])diff=true;out[p+c]=s[p+c];}if(diff)changed++;}
    }
