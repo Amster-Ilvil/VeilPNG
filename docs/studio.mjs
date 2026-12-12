@@ -1,3 +1,4 @@
+import {t,onLanguageChange} from "./i18n.mjs?v=1.6.1";
 // Presentation-only workspace controller.
 const $=id=>document.getElementById(id);
 // Phones show the current filename and open the native list on demand. Retain
@@ -33,7 +34,7 @@ document.addEventListener("keydown",e=>{
 function installComparison(){
  const preview=$("returnPreview"), viewport=$("returnViewport"), right=$("restoredViewport");
  const incoming=$("returnedImage"), result=$("restoredImage"), grid=preview.querySelector(".compare-grid");
- const header=viewport.closest("section").querySelector("h3"), originalLabel=header.textContent;
+ const header=viewport.closest("section").querySelector("h3"), originalLabel="回传图";
  const tools=document.createElement("div"), hint=document.createElement("span");
  tools.className="comparison-options";tools.setAttribute("role","group");tools.setAttribute("aria-label","对照视图");
  hint.id="comparisonHint";hint.className="small";tools.setAttribute("aria-describedby",hint.id);
@@ -44,11 +45,11 @@ function installComparison(){
    if(mode==="split"){
      if(result.parentElement!==right)right.append(result);
      delete grid.dataset.layer;
-     header.textContent=originalLabel;
+     header.textContent=t(originalLabel);
    }else{
      if(result.parentElement!==viewport)viewport.append(result);
      grid.dataset.layer=mode;
-     header.textContent=mode==="returned"?"同一位置 · 回传图":"同一位置 · 恢复结果（私人内容）";
+     header.textContent=t(mode==="returned"?"同一位置 · 回传图":"同一位置 · 恢复结果（私人内容）");
    }
    for(const [name,btn] of buttons)btn.setAttribute("aria-pressed",String(name===active));
  }
@@ -60,8 +61,8 @@ function installComparison(){
    if(k!==pairKey||!good){if(active!=="split")layer("split");pairKey=k;}
    tools.hidden=preview.hidden; hint.hidden=preview.hidden;
    for(const [name,btn] of buttons)btn.disabled=name!=="split"&&!good;
-   hint.textContent=good?"保留同一缩放和滚动位置；切换不会确认或修改页面。":
-     ready(incoming)&&ready(result)?"两图像素尺寸不同，仅支持并排对照。":"两张图均已就绪且尺寸相同时，可同位切换。";
+   hint.textContent=t(good?"保留同一缩放和滚动位置；切换不会确认或修改页面。":
+     ready(incoming)&&ready(result)?"两图像素尺寸不同，仅支持并排对照。":"两张图均已就绪且尺寸相同时，可同位切换。");
  }
  for(const [name,label] of modes){
    const btn=document.createElement("button");btn.type="button";btn.textContent=label;btn.dataset.compareView=name;
@@ -76,6 +77,13 @@ function installComparison(){
    obs.observe(img,{attributes:true,attributeFilter:["src","hidden"]});
    img.addEventListener("load",refresh);img.addEventListener("error",refresh);
  }
- refresh();
+ function localize(){
+   tools.setAttribute("aria-label",t("对照视图"));
+   for(const [name,label] of modes)buttons.get(name).textContent=t(label);
+   layer(active);
+   refresh();
+ }
+ onLanguageChange(localize);
+ localize();
 }
 installComparison();
