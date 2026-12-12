@@ -1,4 +1,4 @@
-// A near-edge cover can leave no far-side samples: Gemini carries the tint to
+// A near-edge cover can leave no far-side samples: resampling carries the tint to
 // the physical image edge. Treat such an isolated thin sliver separately from
 // ordinary seams. Accept only long backing cover runs and smoothly continuing
 // original paper/art; leave shorter/contradictory strokes alone.

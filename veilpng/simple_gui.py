@@ -93,7 +93,7 @@ class SimpleWindow(QMainWindow):
         self.hint=QLabel('在画布上框选或涂抹，打开纯黑预览检查。配对模式在任一侧绘制后同步另一侧。'); self.hint.setWordWrap(True); self.hint.setObjectName('muted'); outer.addWidget(self.hint)
         bottom=QHBoxLayout(); self.summary=QLabel(); self.summary.setWordWrap(True); bottom.addWidget(self.summary,1)
         self.restore_exact=QCheckBox('严格原选区'); self.restore_exact.setToolTip('不修复选区外残影；适合必须保留邻近修改的页面'); bottom.addWidget(self.restore_exact)
-        self.restore_current=self.button('导入 Gemini 图并恢复',self.restore_return_dialog); bottom.addWidget(self.restore_current)
+        self.restore_current=self.button('导入图片并恢复',self.restore_return_dialog); bottom.addWidget(self.restore_current)
         self.export_current=self.button('导出当前',lambda:self.export(False)); bottom.addWidget(self.export_current)
         self.export_all=self.button('导出已标记',lambda:self.export(True),True); bottom.addWidget(self.export_all); outer.addLayout(bottom)
         file_menu=self.menuBar().addMenu('文件')
@@ -229,7 +229,7 @@ class SimpleWindow(QMainWindow):
         if self.busy or self.index<0:return
         p=self.pages[self.index]; side=self.active_side
         if side not in p.masks:return self._error(ValueError('当前侧没有遮盖记录'))
-        filename,_=QFileDialog.getOpenFileName(self,'选择当前侧 Gemini 回传图','',FILTER)
+        filename,_=QFileDialog.getOpenFileName(self,'选择当前侧回传图','',FILTER)
         if not filename:return
         try:
             from .return_restore import restore_return

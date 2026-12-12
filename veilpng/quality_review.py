@@ -1,4 +1,4 @@
-"""Conservative, non-OCR quality warnings for JP->Gemini translation transfer.
+"""Conservative, non-OCR quality warnings for JP-to-edited-image translation transfer.
 
 These pixel-based warnings are not semantic text recognition. Always review
 marked regions manually, and never modify the final artwork automatically.
@@ -129,7 +129,7 @@ def review_translation(*, aligned: TranslationAligned, result: TranslationResult
         'thresholds': {'residual': residual_threshold, 'seam': seam_threshold, 'min_pixels': min_pixels},
         'limitations': [
             'This is NOT OCR, text-language classification, or proof of remaining Japanese text.',
-            'Detection is limited to JP-looking dark strokes within erase selections where Gemini looks bright; ink elsewhere can be missed.',
+            'Detection is limited to JP-looking dark strokes within erase selections where the edited image looks bright; ink elsewhere can be missed.',
             'Dark manga artwork and intentional text touching an ROI edge can cause false positives.',
             'No candidates found does not establish publication-ready quality.',
             'Inspection never modifies the final image or protected original pixels.',

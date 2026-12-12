@@ -29,7 +29,7 @@ def _args() -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="veilpng", description="Dual-layer encrypted PNG toolkit")
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("doctor", help="Report core, GUI and AI registration dependencies without reading private files")
-    ret=sub.add_parser('restore-return',help='Restore Gemini return using a local original and mask or a saved workspace')
+    ret=sub.add_parser('restore-return',help='Restore an edited image using a local original and mask or a saved workspace')
     ret.add_argument('--original',type=Path);ret.add_argument('--mask',type=Path)
     ret.add_argument('--project-dir',type=Path);ret.add_argument('--page',default='1');ret.add_argument('--side',default='source',choices=('source','target'))
     ret.add_argument('--returned',required=True,type=Path);ret.add_argument('--output',required=True,type=Path)
@@ -73,9 +73,9 @@ def _args() -> argparse.Namespace:
     manga_resolve.add_argument("--allow-unsafe-full-merge", action="store_true",
                                help="Opt in to unrestricted A2 visible-area replacement without a green ROI; not recommended")
 
-    manga_a3 = sub.add_parser("manga-transfer", help="A3: transfer Gemini edits from CN public preview into JP high-resolution base")
+    manga_a3 = sub.add_parser("manga-transfer", help="A3: transfer external edits from CN public preview into JP high-resolution base")
     manga_a3.add_argument("--project-dir", required=True, type=Path)
-    manga_a3.add_argument("--source-ai", required=True, type=Path, help="AI/Gemini output made from the source CN public preview")
+    manga_a3.add_argument("--source-ai", required=True, type=Path, help="Edited image made from the source CN public preview")
     manga_a3.add_argument("--output-dir", type=Path, help="Separate A3 output directory; never overwrites source containers")
     manga_a3.add_argument("--extraction", choices=("monochrome", "difference", "color", "patch"), default="monochrome")
     manga_a3.add_argument("--alignment", choices=("auto", "resize"), default="auto")
@@ -86,7 +86,7 @@ def _args() -> argparse.Namespace:
     manga_a3.add_argument("--max-change-fraction", type=float, default=.20)
     manga_a3.add_argument("--allow-entire-roi", action="store_true", help="Required to overwrite Japanese glyphs in the entire green ROI with AI source pixels")
 
-    a4 = sub.add_parser('manga-visible-transfer', help='A4: preserve full Gemini-visible picture, fill cover using original JP, output ordinary PNG')
+    a4 = sub.add_parser('manga-visible-transfer', help='A4: preserve the entire visible image, fill cover using original JP, output ordinary PNG')
     a4.add_argument('--project-dir', required=True, type=Path)
     a4.add_argument('--source-ai', required=True, type=Path)
     a4.add_argument('--output-dir', type=Path)
@@ -94,14 +94,16 @@ def _args() -> argparse.Namespace:
     a4.add_argument('--recover-expand-px', type=int, default=22)
     a4.add_argument('--feather-px', type=int, default=6)
 
-    translate = sub.add_parser("translation-transfer", help="JP image base + Gemini Chinese ROIs -> ordinary PNG (no encryption)")
+    translate = sub.add_parser("translation-transfer", help="JP image base + translated Chinese ROIs -> ordinary PNG (no encryption)")
     translate.add_argument("--japanese", required=True, type=Path)
-    translate.add_argument("--gemini", required=True, type=Path)
+    edited = translate.add_mutually_exclusive_group(required=True)
+    edited.add_argument("--edited", type=Path, help="Externally edited image")
+    edited.add_argument("--gemini", dest="edited", type=Path, help=argparse.SUPPRESS)
     translate.add_argument("--translation-mask", required=True, type=Path)
     translate.add_argument("--erase-mask", type=Path, help="Manual JP lettering removal mask")
     translate.add_argument("--protect-mask", type=Path, help="Protected original JP artwork, always takes priority")
     translate.add_argument("--clean-base", type=Path, help="Optional JP delettered image; used ONLY inside --erase-mask")
-    translate.add_argument("--matrix", type=Path, help="Optional saved 3x3 .npy matrix, JP -> Gemini; otherwise SIFT")
+    translate.add_argument("--matrix", type=Path, help="Optional saved 3x3 .npy matrix, JP -> edited image; otherwise SIFT")
     translate.add_argument("--transfer", choices=("patch","ink"), default="patch")
     translate.add_argument("--feather-px", type=int, default=3)
     translate.add_argument("--ink-threshold", type=int, default=155)
@@ -364,7 +366,7 @@ def main():
         import io
         import numpy as np
         from .translation_core import align_translation_images, render_translation
-        names=[a.japanese,a.gemini,a.translation_mask,*([a.erase_mask] if a.erase_mask else []),
+        names=[a.japanese,a.edited,a.translation_mask,*([a.erase_mask] if a.erase_mask else []),
                *([a.protect_mask] if a.protect_mask else []),
                *([a.clean_base] if a.clean_base else []),
                *([a.matrix] if a.matrix else [])]
@@ -377,7 +379,7 @@ def main():
             if not a.quality_dir.is_dir() or any(a.quality_dir.iterdir()):
                 raise ValueError('Quality directory must be new or empty; refuse to overwrite existing evidence')
         matrix=np.load(a.matrix,allow_pickle=False) if a.matrix else None
-        aligned=align_translation_images(japanese=a.japanese,gemini=a.gemini,
+        aligned=align_translation_images(japanese=a.japanese,gemini=a.edited,
                                          matrix_jp_to_gemini=matrix)
         result=render_translation(aligned=aligned,translation_mask=a.translation_mask,
                                   erase_japanese_mask=a.erase_mask, protect_mask=a.protect_mask,

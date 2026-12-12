@@ -352,7 +352,7 @@ class MainWindow(QMainWindow):
             'A3 · 严格差异提取（只复制确实不同的笔画）',
             'A3 · 明确绿色区域整体替换（会替换该区域日文文字）',
         ])
-        manga_layout.addWidget(QLabel('日文底图优先：Gemini 的中文修改映射到日文高清图'))
+        manga_layout.addWidget(QLabel('日文底图优先：回传图中的中文修改映射到日文高清图'))
         manga_layout.addWidget(self.manga_a3_strategy)
         self.manga_a3_feather = QSpinBox()
         self.manga_a3_feather.setRange(0,24)
@@ -431,7 +431,7 @@ class MainWindow(QMainWindow):
         phantom_layout.addStretch()
         translation_page=QWidget()
         translation_layout=QVBoxLayout(translation_page)
-        translation_tip=QLabel('新版中文翻译移植工作台：日文原图作为底图，Gemini 中文内容只写入蓝色许可区域。'
+        translation_tip=QLabel('新版中文翻译移植工作台：日文原图作为底图，回传图中的中文内容只写入蓝色许可区域。'
                                '橙色去字和红色原图保护区独立编辑；最终导出不带加密层的普通 PNG。')
         translation_tip.setWordWrap(True)
         translation_layout.addWidget(translation_tip)
@@ -1276,7 +1276,7 @@ class MainWindow(QMainWindow):
             self._error("漫画模式解析", exc)
 
     def manga_transfer_gemini_to_japanese(self):
-        """A3: use JP as the base, replacing ONLY approved mapped Gemini regions."""
+        """A3: use JP as the base, replacing ONLY approved mapped edits."""
         from .cross_pair_edit import transfer_and_save
         project_dir = self.manga_project_dir.text().strip()
         source_ai = self.manga_source_ai_path.text().strip()
@@ -1284,13 +1284,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, '缺少漫画项目', '请先选择已生成的日中漫画项目目录。')
             return
         if not source_ai:
-            QMessageBox.warning(self, '缺少 Gemini 图片', '请在「中文 AI 返回图」中选择 Gemini 的 PNG。')
+            QMessageBox.warning(self, '缺少回传图', '请在「中文 AI 返回图」中选择回传 PNG 图片。')
             return
         full_roi = self.manga_a3_strategy.currentIndex() == 1
         if full_roi:
             confirmation = QMessageBox.question(
-                self, '确认将 Gemini 文字区域替换到日文原图',
-                '此模式以 JP 日文高清原图为底，仅将已授权绿色区域内的 Gemini/CN 像素复制过去。\n'
+                self, '确认将回传图中文字区域替换到日文原图',
+                '此模式以 JP 日文高清原图为底，仅将已授权绿色区域内的回传图像素复制过去。\n'
                 '该区域原来的日文文字及部分底纹会被替换，其他 JP 像素不变。\n'
                 '生成的日文高清结果需要逐页检查文字与接缝。是否继续？',
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -1318,20 +1318,20 @@ class MainWindow(QMainWindow):
                     f'新双层 PNG：{result["artifacts"]["new_double_layer_png"]}\n'
                     f'请检查文字内容和拼接边缘。')
         except Exception as e:
-            self._error('A3 · Gemini 修改映射到日文高清图', e)
+            self._error('A3 · 回传图修改映射到日文高清图', e)
 
     def manga_visible_gemini_to_japanese(self):
-        """A4 deliberately transfers the entire visible Gemini image (not A3 ROI)."""
+        """A4 deliberately transfers the entire visible edited image (not A3 ROI)."""
         from .cross_pair_edit import save_gemini_visible_result
         project_dir = self.manga_project_dir.text().strip()
         source_ai = self.manga_source_ai_path.text().strip()
         if not project_dir or not source_ai:
-            QMessageBox.warning(self, '缺少项目或 Gemini 返回图',
+            QMessageBox.warning(self, '缺少项目或回传图',
                                 '请先选择漫画项目，以及「中文 AI 返回图」。')
             return
         confirmation = QMessageBox.question(
-            self, 'A4 · 确认移植完整 Gemini 可见画面',
-            '此操作不同于 A3：会把 Gemini 返回图的全部可见区域（包括人物与网点重绘）映射到日文画布。\n'
+            self, 'A4 · 确认移植回传图的完整可见画面',
+            '此操作不同于 A3：会把回传图的全部可见区域（包括人物与网点重绘）映射到日文画布。\n'
             '日文原图仅用于恢复遮挡区域，其他区域的高清线稿不能保证保留。\n'
             '最终输出普通 PNG，不再生成双层加密图片。是否继续？',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -1348,14 +1348,14 @@ class MainWindow(QMainWindow):
                 password=pw,
                 alignment='auto' if self.manga_alignment_combo.currentIndex() == 0 else 'matrix',
             )
-            self.manga_info.setText('A4 已完成：Gemini 全部可见内容已移植；'
+            self.manga_info.setText('A4 已完成：回传图的全部可见内容已移植；'
                                     f'遮盖恢复像素 {report["restored_exact_japanese_pixels"]:,}；'
                                     f'最终普通 PNG：{report["final_image"]}')
             QMessageBox.information(self, 'A4 已输出最终普通 PNG',
                                     f'文件：{report["final_image"]}\n'
                                     'A4 不会重新加密，也不会生成双层文件。')
         except Exception as e:
-            self._error('A4 · Gemini 完整可见图移植', e)
+            self._error('A4 · 回传图完整画面移植', e)
 
     def transfer_to_pair(self):
         """Open a registered source/target scan with safely projected current mask."""

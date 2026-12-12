@@ -1,5 +1,5 @@
 // Fit a bounded gray-tone transfer from paired VISIBLE art, never from the
-// Gemini mask interior. Local luminance averages suppress screen phase/JPEG
+// returned mask interior. Local luminance averages suppress screen phase/JPEG
 // differences. Only reproducible levels get a correction; ink/paper anchor.
 export function matchContextTone(source,returned,mask,w,h){
  const none={data:source,changed:0,levels:0};
@@ -46,7 +46,7 @@ export function matchContextTone(source,returned,mask,w,h){
  return changed?{data:out,changed,levels}:none;
 }
 
-// Gemini may reconstruct contrasting screen densities in *different panels*.
+// External edits may produce contrasting screen densities in *different panels*.
 // A page-wide tone curve cannot represent opposite local offsets. For each
 // real edge of the UNION, estimate / validate its low-frequency residual in
 // two disjoint, visible strips. Never feather with the returned cover itself.

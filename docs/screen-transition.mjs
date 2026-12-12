@@ -1,6 +1,6 @@
 // A resize can turn a monochrome screen into a *different* dot pattern.
 // Estimate contrast from two visible copies of the same material and apply
-// a bounded gain to ORIGINAL high frequencies. Never copy Gemini pixels,
+// a bounded gain to ORIGINAL high frequencies. Never copy returned pixels,
 // generate new dots, or borrow information from inside its opaque cover.
 export function matchScreenTransition(s,r,out,m,w,h){
  const gray=(a,i)=>(a[4*i]+2*a[4*i+1]+a[4*i+2])*.25;

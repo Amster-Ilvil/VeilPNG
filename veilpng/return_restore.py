@@ -1,4 +1,4 @@
-"""Local Gemini return restoration. Never modifies input or private source."""
+"""Local edited image restoration. Never modifies input or private source."""
 from __future__ import annotations
 import numpy as np
 from PIL import Image, ImageFilter
@@ -51,7 +51,7 @@ def restore_boundary(original, returned, mask, *, max_halo=16, feather=8, exact=
 
 
 def restore_return(original, returned, mask, *, shade='#000000', exact=False):
-    """Return in Gemini's coordinate space. Reject uncertain geometric matches."""
+    """Return in the edited image's coordinate space. Reject uncertain geometric matches."""
     original=original.convert('RGBA');returned=returned.convert('RGBA')
     mask=binary_mask(mask,original.size)
     if not mask.getbbox():raise ValueError('No mask')

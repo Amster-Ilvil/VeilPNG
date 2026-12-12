@@ -1,6 +1,6 @@
 """A3: transfer ONLY approved AI edits from a registered source scan to its target.
 
-Intended for a SOURCE Chinese public preview edited externally (GPT/Gemini)
+Intended for a SOURCE Chinese public preview edited externally
 with the original high-resolution Japanese TARGET scan as the immutable base.
 
 No cloud submission happens here. The authenticated source/target encrypted PNGs
@@ -49,7 +49,7 @@ def transfer_ai_changes_to_japanese(
 
     `extraction='patch'` intentionally copies the entire source green ROI; it
     requires allow_entire_roi=True because the original JP lettering in that
-    region will be replaced by lower-res source/Gemini pixels.
+    region will be replaced by lower-res source/edited pixels.
     """
     if extraction not in ('monochrome', 'color', 'difference', 'patch'):
         raise ValueError('Unknown extraction mode')
@@ -104,7 +104,7 @@ def transfer_ai_changes_to_japanese(
     if not src_roi.getbbox() or not tgt_roi.getbbox():
         raise ValueError('Empty source/target ROI; select a green edit region first')
 
-    # Gemini is aligned only against the PUBLIC Chinese preview. No original
+    # The edited image is aligned only against the PUBLIC Chinese preview. No original
     # protected information from either page is submitted to the AI.
     with Image.open(BytesIO(preview_only(src_container))) as im:
         im.load(); src_public = im.convert('RGBA')
@@ -119,7 +119,7 @@ def transfer_ai_changes_to_japanese(
         edge_guard_px=edge_guard_px,
     )
     if n_source_edit < 1:
-        raise ValueError('No eligible Gemini edits in source ROI; Japanese image left unchanged')
+        raise ValueError('No eligible edits in source ROI; Japanese image left unchanged')
     if n_source_edit / (pair.source_size[0] * pair.source_size[1]) > max_change_fraction:
         raise ValueError('Source changes exceed max_change_fraction; refusing broad repaint')
 
@@ -197,7 +197,7 @@ def transfer_ai_changes_to_japanese(
     target_edit_png=image_to_png_bytes(Image.fromarray(tgt_edit, 'L'))
     patch_png=image_to_png_bytes(Image.fromarray(warped_patch,'RGB'))
     report={
-        'operation':'A3_source_Gemini_edits_to_JP_base',
+        'operation':'A3_source_edits_to_JP_base',
         'version':'0.6.0',
         'pair_id':pair.pair_id,
         'source_image':src_asset.filename,
@@ -220,7 +220,7 @@ def transfer_ai_changes_to_japanese(
         'outside_green_roi_changed':outside_roi,
         'target_image_sha256':tgt_asset.source_sha256,
         'result_decrypt_sha256':decoded.source_sha256,
-        'warning':('Full green ROI copy: these are Gemini-returned pixels, not necessarily pixels that Gemini changed relative to CN. JP lettering and texture inside that ROI are replaced. Inspect seams.' if extraction=='patch' else 'Detected differences can include model resampling artifacts; inspect the output carefully.'),
+        'warning':('Full green ROI copy: these are returned pixels, not necessarily pixels that changed relative to CN. JP lettering and texture inside that ROI are replaced. Inspect seams.' if extraction=='patch' else 'Detected differences can include model resampling artifacts; inspect the output carefully.'),
     }
     return A3Result(
         sealed_png=result_container,
@@ -251,7 +251,7 @@ def transfer_and_save(*, project_dir: str | Path, gemini_image_path: str | Path,
         'public_preview':'A3_JP_based_public.png',
         'source_diff_mask':'A3_CN_detected_changes.png',
         'target_diff_mask':'A3_JP_mapped_changes.png',
-        'transferred_patch':'A3_JP_aligned_Gemini_patch.png',
+        'transferred_patch':'A3_JP_aligned_edited_patch.png',
     }
     payloads=[result.sealed_png,result.decrypted_png,result.public_png,result.source_edit_mask_png,
               result.target_edit_mask_png,result.transferred_patch_png]
@@ -268,7 +268,7 @@ def transfer_and_save(*, project_dir: str | Path, gemini_image_path: str | Path,
 
 @dataclass
 class A4VisibleResult:
-    """A4 uses Gemini pixels in *all* visible regions, JP only to recover cover."""
+    """A4 uses returned pixels in *all* visible regions, JP only to recover cover."""
     final_png: bytes
     aligned_gemini_png: bytes
     recovery_mask_png: bytes
@@ -280,14 +280,14 @@ def transfer_gemini_visible_to_japanese(*, project_dir: str | Path,
                                         alignment: str = 'auto',
                                         recover_expand_px: int = 22,
                                         feather_px: int = 6) -> A4VisibleResult:
-    """Deliver a PLAIN PNG that looks like Gemini with the black cover restored.
+    """Deliver a PLAIN PNG that looks like the returned image with the black cover restored.
 
-    Unlike A3, A4 transfers the entire Gemini-visible image, including middle
+    Unlike A3, A4 transfers the entire visible image, including middle
     dialogue and bottom sound effects. The encrypted Japanese image is used
     only underneath the original concealment mask and at invalid image borders.
     No double-layer container is created in this method.
 
-    Geometry: Gemini -> Chinese source dimensions -> exact registered Japanese
+    Geometry: edited image -> Chinese source dimensions -> exact registered Japanese
     target. In `auto` mode, feature-based translation/scale/rotation refinement
     is validated against the target; `matrix` is explicitly unchecked geometry.
     """
@@ -318,7 +318,7 @@ def transfer_gemini_visible_to_japanese(*, project_dir: str | Path,
         im.load()
         gem = im.convert('RGB')
     if gem.width < 64 or gem.height < 64:
-        raise ValueError('Gemini output image too small')
+        raise ValueError('Edited image too small')
 
     tw, th = pair.target_size
     src_w, src_h = pair.source_size
@@ -337,7 +337,7 @@ def transfer_gemini_visible_to_japanese(*, project_dir: str | Path,
                    'accepted': alignment == 'matrix'}
     refined_h = initial_h.copy()
     if alignment == 'auto':
-        # Exclude original protected pixels, which Gemini renders as black,
+        # Exclude original protected pixels, rendered as black,
         # and image-wide differences in these blocks from correspondence tests.
         stable = np.where(protect, 0, 255).astype(np.uint8)
         stable = cv2.erode(stable, np.ones((29,29),np.uint8), iterations=1)
@@ -388,7 +388,7 @@ def transfer_gemini_visible_to_japanese(*, project_dir: str | Path,
 
     # Exact original protected pixels and a soft ring OUTSIDE the protection
     # mask are sourced from the original JP page. Expansion removes any
-    # remaining black halo introduced by Gemini rendering/resampling.
+    # remaining black halo introduced by external rendering/resampling.
     if recover_expand_px > 0:
         disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
                                          (2*recover_expand_px+1,2*recover_expand_px+1))
@@ -415,7 +415,7 @@ def transfer_gemini_visible_to_japanese(*, project_dir: str | Path,
     final_png = image_to_png_bytes(img)
     aligned_png = image_to_png_bytes(Image.fromarray(aligned_arr,mode='RGB'))
     recovery_png = image_to_png_bytes(Image.fromarray(np.uint8(expanded)*255,mode='L'))
-    report = {'version':'0.6.0', 'mode':'A4_complete_Gemini_visible_with_JP_cover_recovery',
+    report = {'version':'0.6.0', 'mode':'A4_complete_edited_visible_with_JP_cover_recovery',
               'output_type':'ordinary_png_no_encrypted_layer',
               'pair_id':pair.pair_id, 'target_japanese_base':asset.filename,
               'gemini_source_size':list(gem.size), 'final_size':[tw,th],
@@ -426,7 +426,7 @@ def transfer_gemini_visible_to_japanese(*, project_dir: str | Path,
               'expanded_recovery_pixels':int(np.count_nonzero(expanded)),
               'changed_vs_japanese_base':int(np.count_nonzero(changed)),
               'protected_pixels_changed':int(np.count_nonzero(changed & protect)),
-              'warning':('This mode intentionally uses Gemini for ALL visible artwork, not '
+              'warning':('This mode intentionally uses the edited image for ALL visible artwork, not '
                          'only changed text. JP is used under the concealment mask. '
                          'Generated linework may differ from JP and is NOT genuine JP high-res detail.')}
     return A4VisibleResult(final_png,aligned_png,recovery_png,report)
@@ -438,17 +438,17 @@ def save_gemini_visible_result(*, project_dir: str | Path,
                                **kwargs) -> dict:
     """Save ordinary PNG and evidence without generating a new double-layer PNG."""
     project_dir=Path(project_dir)
-    output_dir=Path(output_dir) if output_dir else project_dir/'resolved_outputs'/'A4_Gemini_visible'
+    output_dir=Path(output_dir) if output_dir else project_dir/'resolved_outputs'/'A4_edited_visible'
     if output_dir.resolve() in (project_dir.resolve(), (project_dir/'containers').resolve()):
         raise ValueError('Do not overwrite original project or encrypted containers')
     result=transfer_gemini_visible_to_japanese(project_dir=project_dir,
                     gemini_result=Path(gemini_image_path).read_bytes(),
                     password=password,**kwargs)
     output_dir.mkdir(parents=True,exist_ok=True)
-    output_name='A4_Gemini_visible_JP_uncovered_FINAL.png'
+    output_name='A4_edited_visible_JP_uncovered_FINAL.png'
     result_path=output_dir/output_name
     result_path.write_bytes(result.final_png)
-    (output_dir/'A4_aligned_Gemini.png').write_bytes(result.aligned_gemini_png)
+    (output_dir/'A4_aligned_edited.png').write_bytes(result.aligned_gemini_png)
     (output_dir/'A4_JP_recovery_mask.png').write_bytes(result.recovery_mask_png)
     report=dict(result.report)
     report['final_image']=str(result_path)

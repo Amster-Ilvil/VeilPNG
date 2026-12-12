@@ -1,4 +1,4 @@
-"""GUI for manual, reproducible Japanese-base / Gemini-Chinese translation transfer.
+"""GUI for manual, reproducible Chinese translation transfer onto Japanese artwork.
 
 Three independent editable masks: translation ROI, Japanese lettering erasure,
 and protected original artwork. The GUI calls translation_core, not a temporary
@@ -54,12 +54,12 @@ class TranslationWorkbench(QWidget):
         root.addWidget(banner)
         paths=QGridLayout()
         self.jp_path=QLineEdit();self.jp_path.setPlaceholderText('原始日文漫画图（用于底图和保护内容）')
-        self.gem_path=QLineEdit();self.gem_path.setPlaceholderText('Gemini 返回的带中文图片')
+        self.gem_path=QLineEdit();self.gem_path.setPlaceholderText('带有中文的回传图')
         self.clean_path=QLineEdit();self.clean_path.setPlaceholderText('可选：已经去字、且与画布同尺寸的日文底图')
         self.jp_path.textChanged.connect(self._source_path_changed)
         self.gem_path.textChanged.connect(self._source_path_changed)
         self.clean_path.textChanged.connect(self._set_dirty)
-        for r,(label,field) in enumerate((('日文底图',self.jp_path),('Gemini 中文图',self.gem_path),('去字底图（可选）',self.clean_path))):
+        for r,(label,field) in enumerate((('日文底图',self.jp_path),('中文回传图',self.gem_path),('去字底图（可选）',self.clean_path))):
             paths.addWidget(QLabel(label),r,0);paths.addWidget(field,r,1)
             field.setMinimumWidth(0); field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             paths.addWidget(self._button('浏览',lambda _=False, f=field: self._browse_image(f)),r,2)
@@ -100,7 +100,7 @@ class TranslationWorkbench(QWidget):
         mask_row=QHBoxLayout()
         mask_row.addWidget(self._button('导入当前层的 PNG 选区',self.import_mask))
         mask_row.addWidget(self._button('保存当前层选区 PNG',self.export_mask))
-        self.status=QLabel('准备就绪。三层选区均在 Gemini 画布坐标中，保护区优先。')
+        self.status=QLabel('准备就绪。三层选区均在回传图画布坐标中，保护区优先。')
         self.status.setWordWrap(True)
         root.addLayout(mask_row)
         root.addWidget(self.status)
@@ -114,7 +114,7 @@ class TranslationWorkbench(QWidget):
         right=QWidget();right_l=QVBoxLayout(right);right_l.setContentsMargins(1,1,1,1)
         info_row=QVBoxLayout()
         info_row.addWidget(QLabel('右侧预览'))
-        self.preview_combo=QComboBox();self.preview_combo.addItems(('合成结果','Gemini 原图','去字日文底图','疑似残字／接缝标记'))
+        self.preview_combo=QComboBox();self.preview_combo.addItems(('合成结果','回传图','去字日文底图','疑似残字／接缝标记'))
         self.preview_combo.currentIndexChanged.connect(self._refresh_preview)
         info_row.addWidget(self.preview_combo)
         self.issue_combo=QComboBox()
@@ -178,7 +178,7 @@ class TranslationWorkbench(QWidget):
         now=(self._source_signature(self.jp_path.text().strip()),
              self._source_signature(self.gem_path.text().strip()))
         if now != self._aligned_sources:
-            raise ValueError('日文/Gemini 图片或其文件内容在配准后发生了变化；请重新配准')
+            raise ValueError('日文原图或回传图在配准后发生了变化；请重新配准')
 
     @staticmethod
     def _write_png_atomically(path: Path, img: Image.Image):
@@ -216,7 +216,7 @@ class TranslationWorkbench(QWidget):
     def prepare(self, *, saved_matrix=None, skip_reset_confirmation=False):
         try:
             if not self.jp_path.text().strip() or not self.gem_path.text().strip():
-                raise ValueError('必须选择日文原图和 Gemini 中文图')
+                raise ValueError('必须选择日文原图和中文回传图')
             aligned=align_translation_images(japanese=self.jp_path.text().strip(),
                 gemini=self.gem_path.text().strip(),matrix_jp_to_gemini=saved_matrix)
             if self.clean_path.text().strip():
@@ -466,7 +466,7 @@ class TranslationWorkbench(QWidget):
                     return picked
                 return str(candidate)
             selected={'japanese':resolve_source(cfg['japanese'],'日文原图'),
-                      'gemini':resolve_source(cfg['gemini'],'Gemini 中文图'),
+                      'gemini':resolve_source(cfg['gemini'],'中文回传图'),
                       'clean_base':resolve_source(cfg.get('clean_base',''),'去字底图')}
             from .translation_project import read_translation_recipe
             read_translation_recipe(folder,source_overrides=selected)

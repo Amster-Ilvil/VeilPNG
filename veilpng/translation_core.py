@@ -1,7 +1,7 @@
-"""Non-generative JP-clean-base + Gemini Chinese text translation transfer.
+"""Non-generative JP-clean-base + edited Chinese text translation transfer.
 
 Coordinates for masks and the output are in the destination canvas (by default
-Gemini's image size, to match external edits). The Japanese image is always
+the edited image size, to match external edits). The Japanese image is always
 used as the visual base. The protected region always has priority over all
 clearing and transfer operations. No encrypted PNG is needed in the final step.
 """
@@ -102,14 +102,14 @@ def align_translation_images(*, japanese: Image.Image | str | Path | bytes,
                              gemini: Image.Image | str | Path | bytes,
                              matrix_jp_to_gemini: np.ndarray | None = None,
                              canvas: str = 'gemini') -> TranslationAligned:
-    """Register Japanese artwork to edited Gemini output; no text changes yet.
+    """Register Japanese artwork to external edits; no text changes yet.
 
-    By default output uses Gemini canvas coordinates, but actual pixels are
+    By default output uses returned image canvas coordinates, but actual pixels are
     warped from the immutable Japanese original. A 3x3 saved matrix may be
     supplied to avoid re-registering each GUI preview.
     """
     if canvas not in ('gemini','japanese'):
-        raise ValueError('canvas must be gemini or japanese')
+        raise ValueError('choose the returned image or Japanese canvas')
     jp=load_rgb(japanese); gem=load_rgb(gemini)
     if matrix_jp_to_gemini is None:
         H, stats=_derive_homography(jp, gem)
@@ -161,7 +161,7 @@ def render_translation(*, aligned: TranslationAligned,
                        max_area_fraction: float = .55) -> TranslationResult:
     """Compose one normal PNG, preserving all pixels outside manual edits.
 
-    `patch`: preserve all Gemini pixels inside authorized text ROIs (including
+    `patch`: preserve all returned pixels inside authorized text ROIs (including
     white outlines over dark manga backgrounds); feather strictly inside ROI.
     `ink`: use only dark Chinese ink strokes; best for white speech bubbles.
     Optional erase mask uses local inpainting *before* Chinese ink is added.
@@ -237,7 +237,7 @@ def render_translation(*, aligned: TranslationAligned,
     if forbidden or protected:
         raise AssertionError(f'Edit escaped scope (outside={forbidden}, protected={protected})')
     rep={
-      'mode':'JP_delettered_base_plus_Gemini_Chinese_translation',
+      'mode':'JP_delettered_base_plus_edited_Chinese_translation',
       'encrypted_output':False,
       'output_size':list(size),'transfer':transfer,'feather_px':feather_px,
       'paste_mask_pixels':int(np.count_nonzero(paste)),
