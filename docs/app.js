@@ -17,6 +17,7 @@ import {rectanglePlan} from "./local-rect.mjs?v=1.0.2";
 import {hasChangedCoverLayout} from "./cover-consistency.mjs?v=1.5-seam6";
 import {restoreCanvasEdgeSliver} from "./canvas-edge-sliver.mjs?v=1.5-seam6";
 import {restoreInterMaskSliver} from "./inter-mask-sliver.mjs?v=1.5-seam7";
+import {restoreScreenLattice} from "./screen-lattice.mjs?v=1.5.2";
 import {matchScreenTransition} from "./screen-transition.mjs?v=1.5-seam7";
 import {closeProjectedBorder,settleResidualRim} from "./residual-rim.mjs?v=1.5-seam7";
 import {matchContextTone,matchEdgeTone} from "./context-tone.mjs?v=1.5-seam5";
@@ -229,7 +230,7 @@ async function composeUsingSource(p,source,returnedFile){
            const localMask=maskFor(patch.width,patch.height,[{kind:"rect",a:[pad,pad],b:[pad+dw-1,pad+dh-1]}]);
            const localSettings=selectedBoundary(pad);
            const merged=restoreBoundary(tone.data,ref.data,localMask,patch.width,patch.height,localSettings);
-           if(localSettings.screenTransition)merged.texture=matchScreenTransition(tone.data,ref.data,merged.data,localMask,patch.width,patch.height);
+           if(localSettings.screenTransition)merged.texture=matchScreenTransition(tone.data,ref.data,merged.data,localMask,patch.width,patch.height)+restoreScreenLattice(tone.data,ref.data,merged.data,localMask,patch.width,patch.height);
            ref.data.set(merged.data);
            const halo=merged.halo+merged.feather;
            ctx.putImageData(ref,dst[0]-pad,dst[1]-pad,pad-halo,pad-halo,dw+2*halo,dh+2*halo);
@@ -269,7 +270,7 @@ async function composeUsingSource(p,source,returnedFile){
    const border=settings.contextTone?closeProjectedBorder(original.data,returned.data,merged.data,mask,c.width,c.height,p.shade,budget,sourceMask,source.width,source.height,m):0;
    const gapRim=!strict&&settings.contextTone?restoreInterMaskSliver(original.data,returned.data,merged.data,mask,c.width,c.height,p.shade,settings.maxHalo+settings.feather):0;
    const frameRim=!strict&&settings.contextTone?restoreCanvasEdgeSliver(original.data,returned.data,merged.data,mask,c.width,c.height,p.shade,settings.maxHalo+settings.feather):0;
-   if(settings.screenTransition)merged.texture=matchScreenTransition(local.data,returned.data,merged.data,mask,c.width,c.height);
+   if(settings.screenTransition)merged.texture=matchScreenTransition(local.data,returned.data,merged.data,mask,c.width,c.height)+restoreScreenLattice(local.data,returned.data,merged.data,mask,c.width,c.height);
    returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,tones:[{applied:!!local.changed,coreTone:local.changed,frameRim:frameRim+border,fringe:merged.changed+gapRim+residual,join:(merged.rim||0)+gapRim+residual,texture:merged.texture||0,warning:merged.warning||(!rects&&!r.gridVerified)}]};
  }finally{b.close();c.width=c.height=1;}
 }
