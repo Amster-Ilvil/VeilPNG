@@ -516,3 +516,9 @@ select:enabled:is(:hover,:focus-visible),.menu[open]>summary {background:var(--h
   .top .tabs button {padding-inline:4px;font-size:12px}
   .top .step {display:none}
 }
+
+#importConfirm{color:var(--ink);background:var(--panel,#fff);border:1px solid var(--line);border-radius:14px;width:min(36rem,calc(100% - 2rem));padding:1rem 1.2rem;box-sizing:border-box}
+#importConfirm::backdrop{background:rgb(18 25 22 / .50)}
+#importConfirm h2{margin:0 0 .65rem;font-size:1.14rem}
+#importConfirmRows{max-height:45vh;overflow:auto;overflow-wrap:anywhere;padding-inline-start:1.3rem}
+#importConfirm .actions{display:flex;justify-content:flex-end;gap:.55rem}

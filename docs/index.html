@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'">
-<meta name="referrer" content="no-referrer"><title>VeilPNG Web 1.7.1 · 本地图片遮盖</title><link rel="stylesheet" href="studio.css?v=1.7.1"></head>
+<meta name="referrer" content="no-referrer"><title>VeilPNG Web 1.7.2 · 本地图片遮盖</title><link rel="stylesheet" href="studio.css?v=1.7.2"></head>
 <body>
 <a class="skip" href="#page-library">跳到页面与导入</a>
-<header class="top"><a class="brand" href="https://github.com/Amster-Ilvil/VeilPNG" target="_blank" rel="noopener noreferrer"><svg class="mark" aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#25664f"/><path fill="#fff" d="M5 7h7l5 11 5-11h6l-9 19h-5z"/><path fill="#fff" d="M4 14h14v5H4z"/></svg><h1>VeilPNG</h1><small>v1.7.1</small></a>
+<header class="top"><a class="brand" href="https://github.com/Amster-Ilvil/VeilPNG" target="_blank" rel="noopener noreferrer"><svg class="mark" aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#25664f"/><path fill="#fff" d="M5 7h7l5 11 5-11h6l-9 19h-5z"/><path fill="#fff" d="M4 14h14v5H4z"/></svg><h1>VeilPNG</h1><small>v1.7.2</small></a>
 <nav class="tabs" aria-label="工作区"><button id="modeEdit" aria-controls="editWorkspace" aria-pressed="true"><span class="step">01</span> 遮盖编辑</button><button id="modeReview" aria-controls="reviewWorkspace" aria-pressed="false"><span class="step">02</span> 回传复核</button><button id="modeMirage" aria-controls="mirageWorkspace" aria-pressed="false"><span class="step" aria-hidden="true">◐</span> 幻影坦克</button></nav>
 <div class="top-actions"><select id="uiLanguage" aria-label="界面语言" title="界面语言" autocomplete="off"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="ja" lang="ja">日本語</option><option value="en" lang="en">English</option></select><details id="projectAdvanced" class="menu"><summary>项目 ▾</summary><div class="dropdown"><button id="easyOpen">打开私人 ZIP</button><button id="easyResume">恢复浏览器备份</button><button id="easyRecover">打开已有遮盖 ZIP</button><button id="downloadOriginal" disabled>下载原文件</button><hr><label class="check"><input type="checkbox" id="autosave"><span>自动保存（仅私人设备）</span></label><button id="deleteCheckpoint">删除浏览器备份</button><p id="checkpointStatus" class="small" role="status">自动保存默认关闭；建议保存项目记录并保留原图。</p><details><summary>其他工程操作</summary><button id="saveProject">保存私人 ZIP</button><button id="openProject">打开私人 ZIP</button><button id="recoverMasks">从遮盖 PNG / ZIP 重建选区</button><button id="resumeProject">恢复上次本地项目</button></details></div></details><button id="easySave">保存私人 ZIP</button><span class="privacy"><svg aria-hidden="true" focusable="false" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4M12 15v2"/></svg>本地处理</span></div></header>
 <main class="studio">
@@ -78,11 +78,9 @@
           <label><span>分享方式</span><select id="mirageTarget"><option value="original">通用 · 2048 px</option><option value="qq">QQ · 1600 px</option><option value="wechat">微信 · 1600 px</option><option value="red">小红书 · 1080 px</option></select></label>
           <p class="small" id="mirageAdvice"></p>
           <button id="mirageExport" class="primary" disabled>导出透明 PNG</button>
-          <button id="mirageSaveLight" disabled>保存第 1 张 · 表图</button>
-          <button id="mirageSaveDark" disabled>保存第 2 张 · 里图</button>
           <button id="mirageMotion" disabled>导出切换动图 · APNG</button>
           <button id="miragePair" disabled>导出并排对照图</button>
-          <p class="small">两张静态图不依赖背景。APNG 自动切换，不由点击触发；平台可能只保留首帧。</p>
+          <p class="small">APNG 自动切换，不由点击触发；平台可能只保留首帧。</p>
           <p class="small">对照图把两种预览固定在同一张不透明图片上。平台压缩或改底色时，建议用它。</p>
           <p id="mirageStatus" role="status"></p>
         </div>
@@ -103,4 +101,10 @@
 </main>
 <footer class="statusbar compact-footer"><span id="status" role="status" aria-live="polite" tabindex="0" aria-label="操作状态">尚未导入图片</span><span id="mirageFooter" hidden>双图仅在本机合成</span><strong id="nextAction" hidden></strong><p id="actionStatus" role="status" class="small" hidden></p><span class="footer-links">本地处理 · <a href="https://github.com/Amster-Ilvil/VeilPNG#隐私与使用限制" target="_blank" rel="noopener noreferrer">隐私说明</a> · <a href="https://github.com/Amster-Ilvil/VeilPNG" target="_blank" rel="noopener noreferrer">github.com/Amster-Ilvil/VeilPNG</a></span></footer>
 <input id="recoverFiles" type="file" accept=".zip,.png,application/zip,image/png" multiple hidden><input id="projectFile" type="file" accept=".zip,application/zip" hidden><input id="recordFile" type="file" accept=".json,application/json" hidden><input id="batchReturnFile" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.zip,application/zip" multiple hidden><input id="returnFile" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
-<script type="module" src="app.js?v=1.7.1"></script></body></html>
+<dialog id="importConfirm" aria-labelledby="importConfirmTitle">
+  <form method="dialog"><h2 id="importConfirmTitle">核对本批配对</h2>
+    <p id="importConfirmCount"></p><ul id="importConfirmRows" class="small"></ul>
+    <div class="actions"><button value="cancel" autofocus>取消</button><button value="import" class="primary">确认导入</button></div>
+  </form>
+</dialog>
+<script type="module" src="app.js?v=1.7.2"></script></body></html>
