@@ -1,12 +1,13 @@
-import {encodeMirage, fitSize, placement, inspectAlpha} from "./mirage.mjs?v=1.7.0";
-import {t, message, onLanguageChange} from "./i18n.mjs?v=1.7.0";
+import {encodeAPNG} from "./mirage-apng.mjs?v=1.7.1";
+import {encodeMirage, fitSize, placement, inspectAlpha} from "./mirage.mjs?v=1.7.1";
+import {t, message, onLanguageChange} from "./i18n.mjs?v=1.7.1";
 
 const $ = id => document.getElementById(id);
 const targets = {
   original:[2048,"以表图比例为准，长边不超过所选尺寸，总计不超过 300 万像素。不放大小图。"],
   qq:[1600,"QQ：建议以文件发送 PNG，接收后分别在白底和黑底打开。聊天缩略图不保证生效。"],
-  wechat:[1600,"微信：建议以文件发送 PNG。若另存后失去透明度，改用并排对照图。"],
-  red:[1080,"小红书：建议发布并排对照图。透明 PNG 转码后可能只剩一个画面。"]
+  wechat:[1600,"微信：优先发两张静态图，打开后滑动。可试动图，但若聊天只保留首帧，请改用两张图。"],
+  red:[1080,"小红书：按表图、里图顺序发布两张静态图。透明 PNG 或动图被转码后可能只剩表图。"]
 };
 
 function surface(w,h) {
@@ -86,10 +87,11 @@ export function installMirage({decode,png,download}) {
     $("mirageSize").textContent = ready ? t("透明 PNG 尺寸")+" · "+dimensions().join(" × ")+" px" : "";
     $("mirageStatus").textContent = exporting ? t("正在编码图片…") : pending ? t("正在读取图片…") : message(notice);
     $("mirageClear").disabled = exporting || !(pending || light || dark || report || notice);
-    for (const id of ["mirageExport","miragePair","mirageSwap"]) $(id).disabled = !ready || pending>0 || exporting;
+    for (const id of ["mirageExport","miragePair","mirageSwap","mirageMotion","mirageSaveLight","mirageSaveDark"]) $(id).disabled = !ready || pending>0 || exporting;
     for (const id of ["pickLight","pickDark","pickCheck","mirageTarget","mirageFit","mirageTint","mirageBalance"]) $(id).disabled = exporting;
-    $("miragePair").classList.toggle("primary",$("mirageTarget").value==="red");
-    $("mirageExport").classList.toggle("primary",$("mirageTarget").value!=="red");
+    const social = ["red","wechat"].includes($("mirageTarget").value);
+    $("mirageSaveLight").classList.toggle("primary",social);
+    $("mirageExport").classList.toggle("primary",!social);
     $("checkViews").hidden = !report;
     $("mirageReport").textContent = report ? report.name+" · α "+report.min+"–"+report.max+" · "+
       t(report.min===255?"图片完全不透明，换底无效。":report.min===report.max?
@@ -150,29 +152,50 @@ export function installMirage({decode,png,download}) {
   $("mirageSwap").onclick = () => { [light,dark] = [dark,light]; update(); };
   for (const id of ["mirageFit","mirageTint","mirageBalance","mirageTarget"]) $(id).oninput = update;
 
-  async function save(pair) {
+  async function save(mode) {
     if (exporting || pending || !light || !dark) return;
     exporting = true; refresh();
-    let result, combined;
+    let result, opaque;
     try {
-      const [w,h] = dimensions();
+      let [w,h] = dimensions();
+      if (mode==="motion") [w,h] = fitSize(w,h,960);
       result = render(light.bitmap,dark.bitmap,w,h);
-      if (pair) {
-        combined = surface(2*w,h);
-        const ctx = combined.getContext("2d",{alpha:false});
-        flatten(ctx,result,"white"); flatten(ctx,result,"black",w);
+      if (mode==="alpha") {
+        download(await png(result),"mirage.png");
+        notice = "已生成透明 PNG。";
+      } else {
+        opaque = surface(mode==="pair"?2*w:w,h);
+        const ctx = opaque.getContext("2d",{alpha:false});
+        flatten(ctx,result,mode==="dark"?"black":"white");
+        if (mode==="pair") {
+          flatten(ctx,result,"black",w);
+          download(await png(opaque),"mirage-pair.png");
+          notice = "已生成不透明对照图。";
+        } else if (mode==="motion") {
+          const first = await png(opaque);
+          flatten(ctx,result,"black");
+          const second = await png(opaque);
+          download(encodeAPNG(new Uint8Array(await first.arrayBuffer()),
+            new Uint8Array(await second.arrayBuffer())),"mirage-motion.png");
+          notice = "已生成双帧 APNG。若平台只显示表图，请改发两张静态图。";
+        } else {
+          download(await png(opaque),mode==="light"?"mirage-01-light.png":"mirage-02-dark.png");
+          notice = mode==="light"?"已保存表图。":"已保存里图。";
+        }
       }
-      download(await png(combined ?? result),pair?"mirage-pair.png":"mirage.png");
-      notice = pair ? "已生成不透明对照图。" : "已生成透明 PNG。";
-    } catch (error) { failure(error); }
-    finally {
+    } catch (error) {
+      if (mode==="motion") notice = "动图导出失败，请使用两张静态图。";
+      else failure(error);
+    } finally {
       if (result) release(result);
-      if (combined) release(combined);
+      if (opaque) release(opaque);
       exporting = false; refresh();
     }
   }
-  $("mirageExport").onclick = () => save(false);
-  $("miragePair").onclick = () => save(true);
+  for (const [id,mode] of [["mirageExport","alpha"],["miragePair","pair"],
+    ["mirageMotion","motion"],["mirageSaveLight","light"],["mirageSaveDark","dark"]]) {
+    $(id).onclick = () => save(mode);
+  }
   onLanguageChange(refresh);
   refresh();
 }

@@ -7,8 +7,8 @@ import os
 import tempfile
 import threading
 
-from PIL import Image, ImageDraw
-from playwright.sync_api import sync_playwright
+from PIL import Image, ImageDraw, ImageChops
+from playwright.sync_api import sync_playwright, expect
 
 
 @contextmanager
@@ -51,7 +51,7 @@ def check(page, url, path):
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, language)
             assert page.evaluate("mirageWorkspace.scrollWidth <= mirageWorkspace.clientWidth"), (width, language)
     page.select_option("#mirageTarget", "red")
-    assert page.locator("#miragePair").get_attribute("class") == "primary"
+    expect(page.locator("#mirageSaveLight")).to_have_class("primary")
     with page.expect_download() as download:
         page.click("#mirageExport")
     download.value.save_as(path / "dual.png")
@@ -74,16 +74,39 @@ def check(page, url, path):
         assert pair.convert("RGBA").getchannel("A").getextrema() == (255, 255)
         assert pair.getpixel((935, 15))[0] == 255
         assert pair.getpixel((1080 + 935, 15))[0] == 0
+    for control, name in [("#mirageSaveLight", "mirage-01-light.png"),
+                          ("#mirageSaveDark", "mirage-02-dark.png"),
+                          ("#mirageMotion", "mirage-motion.png")]:
+        with page.expect_download() as download:
+            page.click(control)
+        assert download.value.suggested_filename == name
+        download.value.save_as(path / name)
+    with Image.open(path / "pair.png") as pair:
+        for n, name in enumerate(["mirage-01-light.png", "mirage-02-dark.png"]):
+            with Image.open(path / name) as still:
+                assert ImageChops.difference(still.convert("RGB"), pair.convert("RGB").crop(
+                    (1080*n, 0, 1080*(n+1), 540))).getbbox() is None
+                assert still.convert("RGBA").getchannel("A").getextrema() == (255, 255)
+                still.convert("RGB").resize((540, 270)).save(path / f"{n}.jpg", quality=65)
+        with Image.open(path / "0.jpg") as a, Image.open(path / "1.jpg") as b:
+            assert abs(a.getpixel((475, 25))[0] - b.getpixel((475, 25))[0]) >= 250
+    with Image.open(path / "mirage-motion.png") as motion:
+        assert motion.n_frames == 2 and motion.size == (960, 480) and motion.info["loop"] == 0
+        assert motion.info["duration"] == 1500 and motion.convert("RGBA").getpixel((850, 30)) == (255,255,255,255)
+        motion.seek(1)
+        assert motion.info["duration"] == 2500 and motion.convert("RGBA").getpixel((850, 30)) == (0,0,0,255)
+        motion.seek(0)
+        motion.convert("RGB").save(path / "first-frame.jpg")
     for name, alpha in [("dual.png", "0–255"), ("pair.png", "255–255")]:
         page.set_input_files("#checkFile", path / name)
-        page.wait_for_function("name => mirageReport.innerText.includes(name)", arg=name)
+        expect(page.locator("#mirageReport")).to_contain_text(name)
         assert alpha in page.inner_text("#mirageReport")
     page.click("#mirageSwap")
     assert page.inner_text("#lightLabel") == "B.webp"
     page.select_option("#mirageTint", "dark")
     assert page.locator("#mirageColorNote").is_visible()
     page.set_input_files("#darkFile", {"name":"bad.png", "mimeType":"image/png", "buffer":b"bad"})
-    page.wait_for_function("() => mirageStatus.innerText.includes('操作失败')")
+    expect(page.locator("#mirageStatus")).to_contain_text("操作失败")
     assert page.inner_text("#darkLabel") == "A.png"
     page.click("#mirageClear")
     assert page.locator("#mirageExport").is_disabled()
@@ -98,7 +121,7 @@ def check(page, url, path):
 
 if __name__ == "__main__":
     with local_docs() as url, tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"), args=["--no-sandbox", "--disable-dev-shm-usage"])
         check(browser.new_page(), url, Path(tmp))
         browser.close()
         print("Mirage browser checks passed.")
