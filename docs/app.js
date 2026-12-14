@@ -2,7 +2,7 @@ import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs
 import {showWorkspace} from "./studio.mjs?v=1.6.1";
 import {snapshotFile,snapshotInputs,readableError} from "./local-file.mjs?v=1.0";
 import {exportFilename} from "./naming.mjs?v=1.0";
-import {maskFor,redactRGBA,zipStore} from "./core.mjs?v=web-audit-04";
+import {maskFor,zipStore} from "./core.mjs?v=web-audit-04";
 import {sourceHash,maskRecord,loadMaskRecord,restoreRGBA} from "./return-core.mjs?v=web-audit-04";
 import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,reviewedPages,invalidateReferenceReview} from "./pairing.mjs?v=web-audit-01";
 import {validRole,checkpoint,validateWorkspaceRecord} from "./project.mjs?v=web-audit-04";
@@ -17,7 +17,7 @@ import {webpDimensions} from "./webp.mjs?v=1.0";
 import {rectanglePlan} from "./local-rect.mjs?v=1.0.2";
 import {hasChangedCoverLayout} from "./cover-consistency.mjs?v=1.5-seam6";
 import {restoreCanvasEdgeSliver} from "./canvas-edge-sliver.mjs?v=1.5-seam6";
-import {restoreInterMaskSliver} from "./inter-mask-sliver.mjs?v=1.5-seam7";
+import {restoreInterMaskSliver} from "./inter-mask-sliver.mjs?v=1.6.1-gap3";
 import {restoreScreenLattice} from "./screen-lattice.mjs?v=1.5.2";
 import {matchScreenTransition} from "./screen-transition.mjs?v=1.5-seam7";
 import {closeProjectedBorder,settleResidualRim} from "./residual-rim.mjs?v=1.5-seam7";
@@ -68,7 +68,7 @@ function controls(){
     if(b.getAttribute("aria-current")!==String(i===index))b.setAttribute("aria-current",String(i===index));
   });
 }
-async function run(fn){if(busy)return;busy=true;drag=null;controls();try{await fn();}catch(e){status("操作失败："+String(readableError(e).message||e));}finally{busy=false;controls();}}
+async function run(fn){if(busy)return;busy=true;drag=null;guide();controls();try{await fn();}catch(e){status("操作失败："+String(readableError(e).message||e));}finally{busy=false;controls();}}
 async function decode(file){
   if(file.size>MAX)throw Error("文件超过 20 MB");
   const sig=new Uint8Array(await file.slice(0,24).arrayBuffer());
@@ -86,15 +86,27 @@ async function decode(file){
   if(!b.width||!b.height||b.width*b.height>LIMIT||b.width>12000||b.height>12000){b.close();throw Error("图片尺寸超限");}return b;
 }
 function draw(b,p,c){
-  c.width=b.width;c.height=b.height;const x=c.getContext("2d",{alpha:false,willReadFrequently:true});
+  if(c.width!==b.width)c.width=b.width;if(c.height!==b.height)c.height=b.height;
+  const x=c.getContext("2d",{alpha:false});
   x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(b,0,0);
   if(!p.ops.length)return 0; // no mask buffer or full image readback for untouched pages
-  const mask=maskFor(c.width,c.height,p.ops),im=x.getImageData(0,0,c.width,c.height);
-  const n=redactRGBA(im.data,mask,p.shade);x.putImageData(im,0,0);return n;
+  // Draw integer-aligned opaque mask runs without reading back the bitmap.
+  const w=c.width,h=c.height,mask=maskFor(w,h,p.ops);
+  x.fillStyle=`rgb(${p.shade},${p.shade},${p.shade})`;
+  let n=0;
+  for(let y=0;y<h;y++){
+    const end=(y+1)*w,base=y*w;
+    for(let i=base;i<end;){
+      if(!mask[i]){i++;continue;}
+      const left=i++;while(i<end&&mask[i])i++;
+      x.fillRect(left-base,y,i-left,1);n+=i-left;
+    }
+  }
+  return n;
 }
 function fitCanvas(){if(!bitmap||$("editWorkspace").hidden)return;const stage=ui.stack.parentElement,w=Math.max(1,stage.clientWidth-22),h=Math.max(1,stage.clientHeight-22),z=$("editorZoom").value;const scale=z==="fit"?Math.min(w/bitmap.width,h/bitmap.height):Number(z)/100;ui.stack.style.width=Math.max(1,Math.floor(bitmap.width*scale))+"px";ui.stack.style.height=Math.max(1,Math.floor(bitmap.height*scale))+"px";}
 window.addEventListener("resize",fitCanvas);
-function render(){clearRestored();const p=current();if(!p||!bitmap)return;count=draw(bitmap,p,ui.preview);ui.gesture.width=bitmap.width;ui.gesture.height=bitmap.height;ui.gesture.getContext("2d").clearRect(0,0,bitmap.width,bitmap.height);
+function render(){clearRestored();const p=current();if(!p||!bitmap)return;count=draw(bitmap,p,ui.preview);if(ui.gesture.width!==bitmap.width)ui.gesture.width=bitmap.width;if(ui.gesture.height!==bitmap.height)ui.gesture.height=bitmap.height;guide();
   ui.shade.value=String(p.shade);ui.stack.hidden=false;ui.empty.hidden=true;refreshPartner();fitCanvas();status((index+1)+"/"+pages.length+" · "+bitmap.width+" × "+bitmap.height+" · 已遮盖 "+count+" 像素");controls();}
 // This one-shot belongs to a page object, not a filename or queue index.
 // Explicit review commands keep their own destination, even after an export.
@@ -106,7 +118,7 @@ async function select(i,prepared=null,review=false){
  if(move)exportedPage=null;
  // Don't rebuild a large, hidden review canvas when the next task is editing.
  if(editNext){showWorkspace("edit");return;}
- await previewSelection(target,prepared);
+ if(prepared||review||!$("reviewWorkspace").hidden)await previewSelection(target,prepared);
 }
 async function previewSelection(target,prepared=null){
  if(pairIsCurrent(target)){
@@ -119,9 +131,31 @@ $("modeReview").addEventListener("click",()=>{
 });
 ui.files.onchange=()=>{const incoming=Array.from(ui.files.files);ui.files.value="";run(async()=>{if(!incoming.length)return;if(pages.length+incoming.length>32||pages.reduce((s,p)=>s+p.file.size,0)+incoming.reduce((s,f)=>s+f.size,0)>TOTAL)throw Error("队列超过容量限制");for(const f of incoming){if(f.size>MAX)throw Error("单文件超过 20 MB");}const staged=[];for(const f of await snapshotInputs(incoming,TOTAL,MAX)){staged.push(await newPage(f,$("importRole").value));}const old=pages.length;pages.push(...staged);await select(old);markDirty();});};
 function point(e){const r=ui.gesture.getBoundingClientRect();return [Math.max(0,Math.min(ui.gesture.width-1,Math.floor((e.clientX-r.left)*ui.gesture.width/r.width))),Math.max(0,Math.min(ui.gesture.height-1,Math.floor((e.clientY-r.top)*ui.gesture.height/r.height)))];}
-function guide(){const c=ui.gesture,x=c.getContext("2d");x.clearRect(0,0,c.width,c.height);if(!drag)return;const d=drag;x.strokeStyle="#e84a5f";x.fillStyle="#e84a5f";x.globalAlpha=.65;if(d.kind==="rect"){x.lineWidth=Math.max(2,c.width/500);x.strokeRect(d.a[0],d.a[1],d.b[0]-d.a[0],d.b[1]-d.a[1]);}else{x.lineWidth=d.radius*2;x.lineCap="round";x.lineJoin="round";x.beginPath();x.moveTo(...d.points[0]);for(const p of d.points)x.lineTo(...p);x.stroke();x.beginPath();x.arc(...d.points[0],d.radius,0,Math.PI*2);x.fill();}x.globalAlpha=1;}
+let guideFrame=0,guideBounds=null;
+function guide(){
+ if(guideFrame){cancelAnimationFrame(guideFrame);guideFrame=0;}
+ if(!drag&&!guideBounds)return;
+ const c=ui.gesture,x=c.getContext("2d");
+ if(guideBounds){x.clearRect(...guideBounds);guideBounds=null;}
+ if(!drag)return;
+ const d=drag;
+ let left,top,right,bottom,pad;
+ x.strokeStyle="#e84a5f";x.fillStyle="#e84a5f";x.globalAlpha=.65;
+ if(d.kind==="rect"){
+   x.lineWidth=Math.max(2,c.width/500);pad=Math.ceil(x.lineWidth)+2;
+   left=Math.min(d.a[0],d.b[0]);top=Math.min(d.a[1],d.b[1]);right=Math.max(d.a[0],d.b[0]);bottom=Math.max(d.a[1],d.b[1]);
+   x.strokeRect(d.a[0],d.a[1],d.b[0]-d.a[0],d.b[1]-d.a[1]);
+ }else{
+   [left,top]=d.points[0];right=left;bottom=top;pad=d.radius+2;
+   x.lineWidth=d.radius*2;x.lineCap="round";x.lineJoin="round";x.beginPath();x.moveTo(...d.points[0]);
+   for(const p of d.points){x.lineTo(...p);left=Math.min(left,p[0]);top=Math.min(top,p[1]);right=Math.max(right,p[0]);bottom=Math.max(bottom,p[1]);}
+   x.stroke();x.beginPath();x.arc(...d.points[0],d.radius,0,Math.PI*2);x.fill();
+ }
+ guideBounds=[left-pad,top-pad,right-left+2*pad+1,bottom-top+2*pad+1];x.globalAlpha=1;
+}
+function queueGuide(){if(!guideFrame)guideFrame=requestAnimationFrame(()=>{guideFrame=0;guide();});}
 ui.gesture.onpointerdown=e=>{if(busy||!current()||drag||e.button!==0)return;e.preventDefault();const p=point(e),kind=ui.tool.value;drag=kind==="rect"?{kind,a:p,b:p}:{kind,radius:Math.max(1,Math.min(128,Math.round(Number(ui.radius.value)||12))),points:[p]};ui.gesture.setPointerCapture(e.pointerId);guide();};
-ui.gesture.onpointermove=e=>{if(!drag||busy)return;const p=point(e);if(drag.kind==="rect")drag.b=p;else if(drag.points.length<2048){const q=drag.points.at(-1);if(q[0]!==p[0]||q[1]!==p[1])drag.points.push(p);}guide();};
+ui.gesture.onpointermove=e=>{if(!drag||busy)return;const p=point(e);if(drag.kind==="rect")drag.b=p;else if(drag.points.length<2048){const q=drag.points.at(-1);if(q[0]!==p[0]||q[1]!==p[1])drag.points.push(p);}queueGuide();};
 ui.gesture.onpointerup=e=>{if(!drag||busy)return;const d=drag;drag=null;const p=point(e);if(d.kind==="rect")d.b=p;else if(d.points.length<2048)d.points.push(p);const q=current();if(q.ops.length>=128){guide();status("每页最多 128 次选区操作，请清空或撤销后再编辑。");return;}try{let empty=false;editLinked((p,q,l)=>{if(q){const op=mappedOp(l,p,d);if(op){if(q.ops.length>=128)throw Error("对应页选区已达上限");q.ops.push(op);}else empty=true;}p.ops.push(d);});if(empty)status("已保留当前页选区；缩放后对应页没有覆盖像素，请分别标记并检查。");}catch(e){guide();status(e.message);}};
 ui.gesture.onpointercancel=()=>{drag=null;guide();};
 ui.undo.onclick=()=>{const l=linkFor(links,current());if(l){if(l.undo.length){l.redo.push(snapshot(l));applySnapshot(l,l.undo.pop());afterLinked(l);}return;}if(current()?.ops.length){current().redo.push(current().ops.pop());invalidatePair(current());render();markDirty();}};
@@ -131,7 +165,7 @@ ui.shade.onchange=()=>{if(current())editLinked((p,q)=>{p.shade=Number(ui.shade.v
 function emptyQueue(){
  if(bitmap)bitmap.close();
  bitmap=null;clearRestored();clearAlignment();links=[];pages=[];exportedPage=null;
- index=-1;count=0;drag=null;clearImportReport();refreshPartner();
+ index=-1;count=0;drag=null;guide();clearImportReport();refreshPartner();
  ui.stack.hidden=true;ui.empty.hidden=false;
  for(const c of [ui.preview,ui.gesture]){c.width=1;c.height=1;}
  status("尚未导入图片");controls();markDirty();
@@ -289,7 +323,16 @@ async function composeUsingSource(p,source,returnedFile){
        else{
          const patch=document.createElement("canvas");patch.width=dw+2*pad;patch.height=dh+2*pad;
          try{const px=patch.getContext("2d",{alpha:false,willReadFrequently:true});
-           px.drawImage(original,src[0]-pad*sw/dw,src[1]-pad*sh/dh,sw+2*pad*sw/dw,sh+2*pad*sh/dh,0,0,patch.width,patch.height);
+           // The solid cover bounds specify where to write, not how to
+           // resize the source artwork. Near-exact global registration retains
+           // the same line/raster pitch through the entire patch.
+           const edge=src.map((_,i)=>i===0||i===2?transform(m,src[i],src[1])[0]:transform(m,src[0],src[i])[1]);
+           const affine=!strict&&r.pixelMedian<=.55&&edge.every((v,i)=>Math.abs(v-dst[i])<=4);
+           if(affine){
+             px.fillStyle="#fff";px.fillRect(0,0,patch.width,patch.height);
+             const cm=canvasPixelTransform(m);cm[4]-=dst[0]-pad;cm[5]-=dst[1]-pad;px.setTransform(...cm);
+             px.drawImage(original,0,0);px.setTransform(1,0,0,1,0,0);
+           }else px.drawImage(original,src[0]-pad*sw/dw,src[1]-pad*sh/dh,sw+2*pad*sw/dw,sh+2*pad*sh/dh,0,0,patch.width,patch.height);
            const sourcePixels=px.getImageData(0,0,patch.width,patch.height),ref=ctx.getImageData(dst[0]-pad,dst[1]-pad,patch.width,patch.height);
            const geo=alignPatchContext(sourcePixels.data,ref.data,patch.width,patch.height,pad);
            const tone=settings.contextTone?matchPatchTone(geo.data,ref.data,patch.width,patch.height,pad,true):{data:geo.data,applied:false,before:null,after:null};

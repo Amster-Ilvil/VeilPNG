@@ -18,6 +18,51 @@ export function restoreInterMaskSliver(s,r,out,m,w,h,shade,budget){
    const n=width(x,y);if(!n||width(x-tx,y-ty)===n)continue;
    let len=1;while(width(x+len*tx,y+len*ty)===n)len++;
    if(len<40)continue;
+   // A three-pixel corridor from resizing can have one near-opaque
+   // bank, two exposed samples, and a bright shoulder *inside* the other
+   // mask. A one-sided estimator has no far field, while a flat-colour
+   // check rejects halftone. Require independent displaced-stripe evidence
+   // in many adjacent rays; do not infer it merely from a narrow gap.
+   if(n===3&&budget>=3&&len>=48){
+    const sign=shade===0?1:-1;
+    const level=(a,i)=>sign*((a[4*i]+2*a[4*i+1]+a[4*i+2])/4-shade);
+    const evidence=new Int8Array(len);
+    for(let j=0;j<len;j++){
+     const u=x+j*tx,v=y+j*ty,i=v*w+u;
+     if(!valid(u-3*dx,v-3*dy)||!valid(u+5*dx,v+5*dy))continue;
+     if(![-3,-2,4,5].every(k=>m[i+k*dn]&&level(r,i+k*dn)<26))continue;
+     const a=[0,1,2].map(k=>level(s,i+k*dn)),p=[0,1,2].map(k=>level(r,i+k*dn));
+     if(Math.min(...a)<85||Math.max(...a)-Math.min(...a)>64)continue;
+     if(![-1,0,1,2,3].every(k=>s[4*(i+k*dn)+3]===255&&r[4*(i+k*dn)+3]===255))continue;
+     const ref=a[1],mid=p[1];
+     if(mid<ref*.68||mid>ref*1.2)continue;
+     for(const d of [1,-1]){
+      const low=d===1?0:2,high=2-low,into=d===1?3:-1,outfrom=d===1?-1:3;
+      const support=level(r,i+into*dn);
+      if(level(r,i+outfrom*dn)>ref*.19||p[low]>ref*.33||p[high]<ref*.73||p[high]>ref*1.23||
+         support<ref*.31||support>ref*.75)continue;
+      // Color of the exposed stripe must agree with the aligned original;
+      // refuse added text, unusual chroma, or an unrelated solid barrier.
+      const q=4*(i+high*dn);
+      if([0,1,2].some(c=>Math.abs(r[q+c]-s[q+c])>Math.max(16,ref*.20)))continue;
+      evidence[j]=d;
+     }
+    }
+    const first=[new Uint16Array(len+1),new Uint16Array(len+1)];
+    for(let j=0;j<len;j++)for(let k=0;k<2;k++)first[k][j+1]=first[k][j]+Number(evidence[j]===(k?1:-1));
+    for(let j=2;j<len-2;j++){
+     const d=evidence[j];if(!d)continue;
+     const a=first[d===1?1:0],lo=Math.max(0,j-13),hi=Math.min(len,j+14);
+     if(a[hi]-a[lo]<Math.max(13,(hi-lo)*.62)||evidence[j-1]!==d||evidence[j+1]!==d)continue;
+     // Paint only the evidenced corridor, never either protected bank.
+     const i=(y+j*ty)*w+x+j*tx;
+     for(let k=0;k<n;k++){
+      const p=4*(i+k*dn);let diff=false;
+      for(let c=0;c<3;c++){diff||=out[p+c]!==s[p+c];out[p+c]=s[p+c];}
+      if(diff)changed++;
+     }
+    }
+   }
    const probes=new Uint8Array(len),shifted=new Int8Array(len),profile=new Int8Array(len);
    for(let j=0;j<len;j++){
     const X=x+j*tx,Y=y+j*ty,i=Y*w+X;

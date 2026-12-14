@@ -20,3 +20,28 @@ for(const shade of [0,255])test('verified shifted thin-gap signal on a '+shade+'
 test('unshifted new rule and a broad corridor are not recoverable evidence',()=>{
  for(const setup of [{shift:false},{width:9}]){const {s,r,m,w,h}=gap(setup),out=new Uint8ClampedArray(r);assert.equal(restoreInterMaskSliver(s,r,out,m,w,h,0,6),0);assert.deepEqual(out,r);}
 });
+
+function threePx({shade=0,flip=false,spill=true}={}){
+ const v=gap({shade,width:3,shift:false}),{w,m,s,r}=v;
+ for(let x=7;x<=112;x++)for(let k=-1;k<=3;k++){
+  const y=25+(flip?2-k:k),p=4*(w*y+x);
+  for(let c=0;c<3;c++){
+   // The original screentone is not uniform across the gap.
+   const src=s[p+c]=s[p+c]+((x+y)%8-4)*4;
+   const u=[0,.10,.91,1,.5][k+1];
+   r[p+c]=Math.round(shade+(src-shade)*(spill?u:k>=0&&k<=2?u:0));
+  }
+ }
+ return v;
+}
+for(const [shade,flip] of [[0,false],[255,true]])test('three-pixel split cover cleans the verified displaced shoulder without touching its banks '+shade,()=>{
+ const {s,r,m,w,h}=threePx({shade,flip}),out=r.slice();
+ assert(restoreInterMaskSliver(s,r,out,m,w,h,shade,6)>110);
+ for(let i=0;i<m.length;i++)if(Math.floor(i/w)<25||Math.floor(i/w)>27||m[i])assert.equal(out[i*4],r[i*4]);
+ assert.deepEqual(out.slice(4*(25*w+60),4*(25*w+60)+4),s.slice(4*(25*w+60),4*(25*w+60)+4));
+});
+test('three-pixel profile without displaced evidence does not overwrite a new return line',()=>{
+ const {s,r,m,w,h}=threePx({spill:false}),out=r.slice();
+ assert.equal(restoreInterMaskSliver(s,r,out,m,w,h,0,6),0);
+ assert.deepEqual(out,r);
+});
