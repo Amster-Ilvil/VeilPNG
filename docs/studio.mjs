@@ -1,4 +1,4 @@
-import {t,onLanguageChange} from "./i18n.mjs?v=1.6.2";
+import {t,onLanguageChange} from "./i18n.mjs?v=1.7.0";
 // Presentation-only workspace controller.
 const $=id=>document.getElementById(id);
 // Phones show the current filename and open the native list on demand. Retain
@@ -9,11 +9,18 @@ syncPageList();
 narrow.addEventListener("change",syncPageList);
 
 export function showWorkspace(mode){
- const review=mode==="review";
- $("editWorkspace").hidden=review;$("reviewWorkspace").hidden=!review;
- $("modeEdit").setAttribute("aria-pressed",String(!review));$("modeReview").setAttribute("aria-pressed",String(review));
- if(!review)window.dispatchEvent(new Event("resize"));
+ const mirage=mode==="mirage";
+ for(const item of ["Edit","Review","Mirage"]){
+   const active=item.toLowerCase()===mode;
+   $(item.toLowerCase()+"Workspace").hidden=!active;
+   $("mode"+item).setAttribute("aria-pressed",String(active));
+ }
+ for(const id of ["page-library","projectAdvanced","easySave","status"])$(id).hidden=mirage;
+ $("mirageFooter").hidden=!mirage;
+ document.querySelector(".skip").href=mirage?"#mirageWorkspace":"#page-library";
+ if(mode==="edit")window.dispatchEvent(new Event("resize"));
 }
+$("modeMirage").onclick=()=>showWorkspace("mirage");
 $("modeEdit").onclick=()=>showWorkspace("edit");
 $("modeReview").onclick=()=>showWorkspace("review");
 $("editorZoom").onchange=()=>window.dispatchEvent(new Event("resize"));

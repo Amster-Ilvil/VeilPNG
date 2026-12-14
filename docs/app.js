@@ -1,5 +1,6 @@
-import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs?v=1.6.2";
-import {showWorkspace} from "./studio.mjs?v=1.6.2";
+import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs?v=1.7.0";
+import {installMirage} from "./mirage-ui.mjs?v=1.7.0";
+import {showWorkspace} from "./studio.mjs?v=1.7.0";
 import {snapshotFile,snapshotInputs,readableError} from "./local-file.mjs?v=1.0";
 import {exportFilename} from "./naming.mjs?v=1.0";
 import {maskFor,zipStore} from "./core.mjs?v=web-audit-04";
@@ -822,3 +823,5 @@ onLanguageChange(()=>{
  controls();
  fitCanvas();
 });
+
+installMirage({decode,png,download});

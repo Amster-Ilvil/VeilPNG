@@ -459,3 +459,60 @@ select:enabled:is(:hover,:focus-visible),.menu[open]>summary {background:var(--h
   html:lang(ja) .brand .mark {display:none}
   html:lang(ja) #easySave {word-break:keep-all}
 }
+
+/* The third workspace is independent of project pages and backups. */
+#mirageWorkspace {grid-column:1/-1;min-width:0;min-height:0;overflow:auto;background:var(--bg)}
+.mirage-body {max-width:1360px;margin:auto;padding:clamp(10px,2vw,28px);display:grid;gap:16px}
+.mirage-lead,.mirage-check {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mirage-lead h2 {font-size:20px;letter-spacing:.04em}
+.mirage-lead p {color:var(--muted);margin-top:4px}
+.mirage-lead button,.mirage-check button {flex:none}
+.mirage-layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,25%);gap:16px}
+.mirage-main,.mirage-controls,.mirage-check {border-radius:12px;border:1px solid var(--line);background:var(--paper);padding:16px;min-width:0}
+.mirage-main,.mirage-controls {display:flex;flex-direction:column;gap:10px}
+.mirage-sources {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:center}
+.mirage-pick {display:grid;text-align:left;gap:4px;border:1px dashed var(--strong);background:var(--subtle);padding:14px;color:var(--active-ink);font-weight:650}
+.mirage-pick small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px;font-weight:400}
+#mirageSwap {font-size:20px;color:var(--active-ink);width:44px;height:44px}
+.mirage-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;flex:1}
+.mirage-pair figure {display:flex;flex-direction:column;margin:0;gap:6px;min-width:0}
+.mirage-pair figcaption {font-weight:600;text-align:center}
+.mirage-pair figure>div {display:grid;place-items:center;border-radius:8px;overflow:hidden;border:1px solid var(--line);flex:1;min-height:clamp(150px,36vh,410px)}
+.mirage-pair canvas {display:block;object-fit:contain;width:100%;max-height:55vh}
+.mirage-pair span {font:300 clamp(50px,8vw,105px)/1 system-ui;opacity:.2}
+.mirage-pair span:has(+canvas:not([hidden])) {display:none}
+.mirage-white {background:white;color:black}
+.mirage-black {background:black;color:white}
+.mirage-controls label {display:flex;align-items:center;gap:6px;justify-content:space-between;flex-wrap:wrap}
+.mirage-controls select {max-width:100%;font-size:12px}
+.mirage-controls input {margin:0;accent-color:var(--accent);width:100%}
+.mirage-controls h3,.mirage-check h3 {font-size:14px}
+.mirage-controls button,.mirage-check button {min-height:38px;font-weight:600}
+#mirageStatus,#mirageReport {overflow-wrap:anywhere;color:var(--active-ink)}
+#mirageStatus:empty,#mirageReport:empty {display:none}
+.mirage-check {flex-wrap:wrap}
+.mirage-check>div:first-child {flex:1;min-width:180px}
+.mirage-check .mirage-pair,#mirageReport {flex-basis:100%}
+.mirage-check .mirage-pair canvas {max-height:34vh}
+#mirageFooter {font-size:12px;color:var(--muted)}
+@media (min-width:761px) and (max-width:1000px) {
+  .top .brand small,.top .privacy,.top .step {display:none}
+  .top .tabs button {padding-inline:6px}
+}
+@media (max-width:760px) {
+  #mirageWorkspace {overflow:visible}
+  .mirage-layout {grid-template-columns:minmax(0,1fr);gap:10px}
+  .mirage-body {gap:10px}
+  .mirage-main,.mirage-controls,.mirage-check {padding:10px}
+  .mirage-lead h2 {font-size:17px}
+  .mirage-lead p {font-size:12px}
+  .mirage-pick {padding:10px 5px}
+  .mirage-pair,.mirage-sources {gap:5px}
+  .mirage-pair figure>div {min-height:128px}
+  .mirage-pair canvas {max-height:36vh}
+  #mirageWorkspace :is(button,select,input[type=range]) {min-height:44px}
+}
+@media (max-width:460px) {
+  .top .tabs button {padding-inline:4px;font-size:12px}
+  .top .step {display:none}
+}
