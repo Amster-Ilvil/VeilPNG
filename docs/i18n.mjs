@@ -1,6 +1,6 @@
 // UI strings only. Never translate file names, project fields, role values or pixels.
 const copy = {
-  "VeilPNG Web 1.6.1 · 本地图片遮盖": ["VeilPNG Web 1.6.1 · ローカル画像マスク", "VeilPNG Web 1.6.1 · Local image masking"],
+  "VeilPNG Web 1.6.2 · 本地图片遮盖": ["VeilPNG Web 1.6.2 · ローカル画像マスク", "VeilPNG Web 1.6.2 · Local image masking"],
   "界面语言": ["表示言語", "Language"],
   "跳到页面与导入": ["ページと読み込みへ", "Skip to pages and import"],
   "工作区": ["作業エリア", "Workspace"],

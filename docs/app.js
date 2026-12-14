@@ -1,5 +1,5 @@
-import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs?v=1.6.1";
-import {showWorkspace} from "./studio.mjs?v=1.6.1";
+import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs?v=1.6.2";
+import {showWorkspace} from "./studio.mjs?v=1.6.2";
 import {snapshotFile,snapshotInputs,readableError} from "./local-file.mjs?v=1.0";
 import {exportFilename} from "./naming.mjs?v=1.0";
 import {maskFor,zipStore} from "./core.mjs?v=web-audit-04";
@@ -17,12 +17,13 @@ import {webpDimensions} from "./webp.mjs?v=1.0";
 import {rectanglePlan} from "./local-rect.mjs?v=1.0.2";
 import {hasChangedCoverLayout} from "./cover-consistency.mjs?v=1.5-seam6";
 import {restoreCanvasEdgeSliver} from "./canvas-edge-sliver.mjs?v=1.5-seam6";
-import {restoreInterMaskSliver} from "./inter-mask-sliver.mjs?v=1.6.1-gap3";
+import {restoreInterMaskSliver} from "./inter-mask-sliver.mjs?v=1.6.2";
 import {restoreScreenLattice} from "./screen-lattice.mjs?v=1.5.2";
 import {matchScreenTransition} from "./screen-transition.mjs?v=1.5-seam7";
 import {closeProjectedBorder,settleResidualRim} from "./residual-rim.mjs?v=1.5-seam7";
 import {matchContextTone,matchEdgeTone} from "./context-tone.mjs?v=1.5-seam5";
 import {matchPatchTone} from "./tone.mjs?v=1.0";
+import {registeredPatchTransform} from "./registered-patch.mjs?v=1";
 import {alignPatchContext} from "./patch-geometry.mjs?v=1.0";
 import {restoreBoundary,preserveOutsideMask,boundaryOptions,boundedWriteMask} from "./return-boundary.mjs?v=1.5-seam4";
 import {preferPairedReference} from "./paired-reference.mjs?v=1.0";
@@ -326,11 +327,10 @@ async function composeUsingSource(p,source,returnedFile){
            // The solid cover bounds specify where to write, not how to
            // resize the source artwork. Near-exact global registration retains
            // the same line/raster pitch through the entire patch.
-           const edge=src.map((_,i)=>i===0||i===2?transform(m,src[i],src[1])[0]:transform(m,src[0],src[i])[1]);
-           const affine=!strict&&r.pixelMedian<=.55&&edge.every((v,i)=>Math.abs(v-dst[i])<=4);
+           const affine=strict?null:registeredPatchTransform(src,dst,m,r.pixelMedian,pad);
            if(affine){
              px.fillStyle="#fff";px.fillRect(0,0,patch.width,patch.height);
-             const cm=canvasPixelTransform(m);cm[4]-=dst[0]-pad;cm[5]-=dst[1]-pad;px.setTransform(...cm);
+             px.setTransform(...affine);
              px.drawImage(original,0,0);px.setTransform(1,0,0,1,0,0);
            }else px.drawImage(original,src[0]-pad*sw/dw,src[1]-pad*sh/dh,sw+2*pad*sw/dw,sh+2*pad*sh/dh,0,0,patch.width,patch.height);
            const sourcePixels=px.getImageData(0,0,patch.width,patch.height),ref=ctx.getImageData(dst[0]-pad,dst[1]-pad,patch.width,patch.height);
@@ -380,6 +380,7 @@ async function composeUsingSource(p,source,returnedFile){
    const gapRim=!strict&&settings.contextTone?restoreInterMaskSliver(original.data,returned.data,merged.data,mask,c.width,c.height,p.shade,settings.maxHalo+settings.feather):0;
    const frameRim=!strict&&settings.contextTone?restoreCanvasEdgeSliver(original.data,returned.data,merged.data,mask,c.width,c.height,p.shade,settings.maxHalo+settings.feather):0;
    if(settings.screenTransition)merged.texture=matchScreenTransition(local.data,returned.data,merged.data,mask,c.width,c.height)+restoreScreenLattice(local.data,returned.data,merged.data,mask,c.width,c.height);
+   preserveOutsideMask(merged.data,returned.data,boundedWriteMask(mask,c.width,c.height,strict?0:budget));
    returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,tones:[{applied:!!local.changed,coreTone:local.changed,frameRim:frameRim+border,fringe:merged.changed+gapRim+residual,join:(merged.rim||0)+gapRim+residual,texture:merged.texture||0,warning:merged.warning||(!rects&&!r.gridVerified)}]};
  }finally{b.close();c.width=c.height=1;}
 }

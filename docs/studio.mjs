@@ -1,4 +1,4 @@
-import {t,onLanguageChange} from "./i18n.mjs?v=1.6.1";
+import {t,onLanguageChange} from "./i18n.mjs?v=1.6.2";
 // Presentation-only workspace controller.
 const $=id=>document.getElementById(id);
 // Phones show the current filename and open the native list on demand. Retain

@@ -1,4 +1,4 @@
-// Two nearby masks can leave a 1–4 px corridor. A normal one-sided seam
+// Two nearby masks can leave a narrow corridor. A normal one-sided seam
 // estimator has no unmasked reference strip here. Accept only long corridors
 // whose *visible* signal survives, displaced/attenuated into the adjacent
 // masked pixel by scaling/JPEG. Never widen the user-selected halo.
@@ -11,33 +11,38 @@ export function restoreInterMaskSliver(s,r,out,m,w,h,shade,budget){
   const width=(x,y)=>{
    if(!valid(x-dx,y-dy)||!valid(x,y))return 0;
    let i=y*w+x;if(m[i]||!m[i-dn])return 0;
-   for(let n=1;n<=Math.min(4,budget);n++){if(!valid(x+n*dx,y+n*dy))break;if(m[i+n*dn])return n;}
+   for(let n=1;n<=Math.min(6,budget);n++){if(!valid(x+n*dx,y+n*dy))break;if(m[i+n*dn])return n;}
    return 0;
   };
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
    const n=width(x,y);if(!n||width(x-tx,y-ty)===n)continue;
    let len=1;while(width(x+len*tx,y+len*ty)===n)len++;
    if(len<40)continue;
-   // A three-pixel corridor from resizing can have one near-opaque
-   // bank, two exposed samples, and a bright shoulder *inside* the other
-   // mask. A one-sided estimator has no far field, while a flat-colour
+   // After resampling, a narrow corridor can have one darkened bank,
+   // visible middle samples, and a bright shoulder *inside* the other mask. A one-sided estimator has no far field, while a flat-colour
    // check rejects halftone. Require independent displaced-stripe evidence
    // in many adjacent rays; do not infer it merely from a narrow gap.
-   if(n===3&&budget>=3&&len>=48){
+   if(n>=3&&len>=48){
     const sign=shade===0?1:-1;
     const level=(a,i)=>sign*((a[4*i]+2*a[4*i+1]+a[4*i+2])/4-shade);
     const evidence=new Int8Array(len);
     for(let j=0;j<len;j++){
      const u=x+j*tx,v=y+j*ty,i=v*w+u;
-     if(!valid(u-3*dx,v-3*dy)||!valid(u+5*dx,v+5*dy))continue;
-     if(![-3,-2,4,5].every(k=>m[i+k*dn]&&level(r,i+k*dn)<26))continue;
-     const a=[0,1,2].map(k=>level(s,i+k*dn)),p=[0,1,2].map(k=>level(r,i+k*dn));
+     if(!valid(u-3*dx,v-3*dy)||!valid(u+(n+2)*dx,v+(n+2)*dy))continue;
+     if(![-3,-2,n+1,n+2].every(k=>m[i+k*dn]&&level(r,i+k*dn)<26))continue;
+     const a=Array.from({length:n},(_,k)=>level(s,i+k*dn)),p=Array.from({length:n},(_,k)=>level(r,i+k*dn));
      if(Math.min(...a)<85||Math.max(...a)-Math.min(...a)>64)continue;
-     if(![-1,0,1,2,3].every(k=>s[4*(i+k*dn)+3]===255&&r[4*(i+k*dn)+3]===255))continue;
-     const ref=a[1],mid=p[1];
-     if(mid<ref*.68||mid>ref*1.2)continue;
+     let stable=true;
+     for(let k=-1;k<=n;k++){
+      const q=4*(i+k*dn);
+      if(s[q+3]!==255||r[q+3]!==255){stable=false;break;}
+      if(k>0&&k<n-1&&(p[k]<a[k]*.68||p[k]>a[k]*1.2||
+         [0,1,2].some(c=>Math.abs(r[q+c]-s[q+c])>Math.max(23,a[k]*.32)))){stable=false;break;}
+     }
+     if(!stable)continue;
+     const ref=a[n>>1];
      for(const d of [1,-1]){
-      const low=d===1?0:2,high=2-low,into=d===1?3:-1,outfrom=d===1?-1:3;
+      const low=d===1?0:n-1,high=n-1-low,into=d===1?n:-1,outfrom=d===1?-1:n;
       const support=level(r,i+into*dn);
       if(level(r,i+outfrom*dn)>ref*.19||p[low]>ref*.33||p[high]<ref*.73||p[high]>ref*1.23||
          support<ref*.31||support>ref*.75)continue;
@@ -63,6 +68,7 @@ export function restoreInterMaskSliver(s,r,out,m,w,h,shade,budget){
      }
     }
    }
+   if(n>4)continue; // Wider corridors require the independent resampling proof above.
    const probes=new Uint8Array(len),shifted=new Int8Array(len),profile=new Int8Array(len);
    for(let j=0;j<len;j++){
     const X=x+j*tx,Y=y+j*ty,i=Y*w+X;

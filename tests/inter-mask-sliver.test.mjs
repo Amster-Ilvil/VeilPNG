@@ -45,3 +45,26 @@ test('three-pixel profile without displaced evidence does not overwrite a new re
  assert.equal(restoreInterMaskSliver(s,r,out,m,w,h,0,6),0);
  assert.deepEqual(out,r);
 });
+
+for(const [width,shade,vertical] of [[4,0,false],[5,255,true],[6,0,true]])test('resampled corridor: width '+width+', shade '+shade+', vertical '+vertical,()=>{
+ const h0=90,w0=177,start=29;
+ const w=vertical?h0:w0,h=vertical?w0:h0,at=(x,y)=>vertical?x*w+y:y*w+x;
+ const s=new Uint8ClampedArray(w*h*4),r=s.slice(),m=new Uint8Array(w*h);
+ for(let x=0;x<w0;x++)for(let y=0;y<h0;y++){
+  const i=at(x,y),p=i*4,part=x>=10&&x<164;
+  const base=173+(7*x+5*y)%21,source=shade===0?base:255-base;
+  m[i]=Number(part&&(y>=12&&y<start||y>=start+width&&y<64));
+  let q=source;
+  if(m[i])q=y===start+width?Math.round(shade+.53*(source-shade)):shade;
+  if(part&&y===start)q=Math.round(shade+.13*(source-shade));
+  // A hypothetical dark returned mark in the corridor is not repaired.
+  if(x===88&&y===start+1)q=shade;
+  s.set([source,source,source,255],p);r.set([q,q,q,255],p);
+ }
+ const out=r.slice(),n=restoreInterMaskSliver(s,r,out,m,w,h,shade,width);
+ assert(n>100);
+ for(let x=0;x<w0;x++)for(let y=0;y<h0;y++)if(m[at(x,y)]||y<start||y>=start+width||(x===88&&y===start+1)){
+  const p=4*at(x,y);assert.equal(out[p],r[p]);
+ }
+ const strict=r.slice();assert.equal(restoreInterMaskSliver(s,r,strict,m,w,h,shade,0),0);assert.deepEqual(strict,r);
+});
