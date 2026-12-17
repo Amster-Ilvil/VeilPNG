@@ -141,6 +141,7 @@ const copy = {
   "保存遮盖记录": ["マスク記録を保存", "Save mask data"],
   "导入遮盖记录": ["マスク記録を読み込む", "Load mask data"],
   "公开 ZIP 仅含遮盖图。原文件名前缀保留，重名自动编号；透明区域会变成白底。": ["公開用 ZIP にはマスク済み画像のみ入ります。元の名前に重複時は連番が付き、透明部分は白になります。", "The public ZIP contains only masked images. Original prefixes are kept, duplicates numbered and transparency flattened to white."],
+  "大遮盖校验（请仔细核对）": ["大きなマスクの照合（要確認）", "Large-mask alignment (review carefully)"],
   "导入图片，恢复后逐页核对": ["画像を読み込み、復元後に各ページを確認", "Import, restore and check each page"],
   "恢复操作 ↓": ["復元へ ↓", "Restore ↓"],
   "导入图片": ["画像を読み込む", "Import images"],

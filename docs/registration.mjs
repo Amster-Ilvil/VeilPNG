@@ -1,8 +1,9 @@
 import {clippedPolygon,rectCells} from './polygon.mjs?v=web-audit-04';
 // Browser-only, dependency-free coarse similarity registration. No image data leaves the browser.
-function features(g,w,h){
+function features(g,w,h,clear=()=>true){
   const candidates=[], step=3, margin=14;
   for(let y=margin;y<h-margin;y+=step)for(let x=margin;x<w-margin;x+=step){
+    if(!clear(x,y))continue;
     let xx=0,yy=0,xy=0;
     for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++){const k=(y+j)*w+x+i,dx=g[k+1]-g[k-1],dy=g[k+w]-g[k-w];xx+=dx*dx;yy+=dy*dy;xy+=dx*dy;}
     const score=(xx+yy-Math.hypot(xx-yy,2*xy))/2;
@@ -36,6 +37,31 @@ export function registerGray(a,b,includePoints=false){
   const errs=refined.map(([p,q])=>{const [x,y]=transform(final,p.x,p.y);return Math.hypot(x-q.x,y-q.y);}).sort((x,y)=>x-y);
   return {matrix:final,inliers:refined.length,matches:pairs.length,median:errs[Math.floor(errs.length/2)],...(includePoints?{points:refined.map(([p,q])=>[p.x,p.y,q.x,q.y])}:{})};
 }
+// A sparse fallback for an origin-preserving resize only. All descriptors
+// are outside the artificial cover, on identical thumbnail grids.
+export function sparseFrameAnchors(a,b,rect){
+  if(a.w!==b.w||a.h!==b.h||a.w<90||a.h<90||
+     a.data.length!==a.w*a.h||b.data.length!==b.w*b.h)return null;
+  const [x,y,u,v]=rect, pad=15;
+  const clear=(xx,yy)=>xx+pad<x||xx-pad>=u||yy+pad<y||yy-pad>=v;
+  const as=features(a.data,a.w,a.h,clear),bs=features(b.data,b.w,b.h,clear);
+  const pairs=matches(as,bs).filter(([p,q])=>Math.hypot(p.x-q.x,p.y-q.y)<=1.6);
+  const reverse=new Map(matches(bs,as).map(([q,p])=>[q,p]));
+  const good=pairs.filter(([p,q])=>reverse.get(q)===p);
+  if(good.length<40||good.length<.36*Math.min(as.length,bs.length))return null;
+  const xs=good.map(([p])=>p.x),ys=good.map(([p])=>p.y);
+  const columns=new Set(xs.map(xx=>Math.floor(xx*6/a.w)));
+  const cells=new Set(good.map(([p])=>Math.floor(p.x/24)+','+Math.floor(p.y/18)));
+  if(Math.max(...xs)-Math.min(...xs)<.57*a.w||Math.max(...ys)-Math.min(...ys)<.062*a.h||
+    columns.size<4||cells.size<13)return null;
+  const m=fit(good);
+  const drift=[[0,0],[0,a.h-1],[a.w-1,0],[a.w-1,a.h-1]]
+    .map(([xx,yy])=>{const [p,q]=transform(m,xx,yy);return Math.hypot(p-xx,q-yy);});
+  if(Math.max(...drift)>1.8)return null;
+  const err=good.map(([p,q])=>Math.hypot(p.x-q.x,p.y-q.y)).sort((m,n)=>m-n);
+  return {inliers:good.length,matches:Math.max(pairs.length,good.length),median:err[Math.floor(err.length/2)]};
+}
+
 export function toPixels(m,sourceScale,targetScale){return [m[0]*sourceScale/targetScale,m[1]*sourceScale/targetScale,m[2]/targetScale,m[3]/targetScale];}
 export function invert(m){if(m.length===6){const [a,b,x,y,c,d]=m,det=a*d-b*c;if(Math.abs(det)<1e-10)throw Error('无效变换');return [d/det,-b/det,(c*y-d*x)/det,(b*x-a*y)/det,-c/det,a/det];}const [a,b,x,y]=m,d=a*a+b*b;if(d<1e-10)throw Error('无效变换');return [a/d,-b/d,(-a*x-b*y)/d,(b*x-a*y)/d];}
 // Test the same rounded dabs used by maskFor. Intersect the segment's

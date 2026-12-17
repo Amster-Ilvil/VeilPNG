@@ -1,4 +1,4 @@
-import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs?v=1.7.2";
+import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs?v=1.7.3";
 import {installMirage} from "./mirage-ui.mjs?v=1.7.2";
 import {showWorkspace} from "./studio.mjs?v=1.7.2";
 import {snapshotFile,snapshotInputs,readableError} from "./local-file.mjs?v=1.0";
@@ -7,8 +7,9 @@ import {maskFor,zipStore} from "./core.mjs?v=web-audit-04";
 import {sourceHash,maskRecord,loadMaskRecord,restoreRGBA} from "./return-core.mjs?v=web-audit-04";
 import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,reviewedPages,invalidateReferenceReview} from "./pairing.mjs?v=web-audit-01";
 import {validRole,checkpoint,validateWorkspaceRecord} from "./project.mjs?v=web-audit-04";
-import {registerGray,toPixels,invert,transform,transferMask,canvasPixelTransform} from "./registration.mjs?v=1.5-seam3";
+import {registerGray,toPixels,invert,transform,transferMask,canvasPixelTransform} from "./registration.mjs?v=1.7.3";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=web-audit-01";
+import {largeCoverRect,verifySparseReturnFrame} from "./sparse-return-frame.mjs?v=1.7.3";
 import {verifiedReturnFrame} from "./verified-return-frame.mjs?v=1.5";
 import {verifiedFrameResize,frameMatrix,preferFrameResize,verifiedNormalizedFrame} from "./frame-resize.mjs?v=1.1.2-frame1";
 import {readPublicZip} from "./zip-read.mjs?v=web-audit-03";
@@ -312,6 +313,12 @@ function matchPublic(p,source,b){
    }catch(previous){
     // Only try the independently verified whole-frame fallback after the
     // existing registration path has rejected this candidate.
+    const rect=largeCoverRect(p.ops,c.width,c.height,b.width,b.height);
+    if(rect){
+      const a=grayThumbnail(c),t=grayThumbnail(b,a.w);
+      const sparse=verifySparseReturnFrame(rect,rgbaOf(c),rgbaOf(b),a,t,p.shade);
+      if(sparse){assertMaskBounds(mask,c.width,c.height,b.width,b.height,sparse.matrix);return sparse;}
+    }
     const frame=verifiedReturnFrame(c,b,mask,p.shade);
     if(frame)return frame;
     // This size-based observation is diagnostic only. It cannot authorize a
@@ -399,7 +406,7 @@ async function composeUsingSource(p,source,returnedFile){
    const frameRim=!strict&&settings.contextTone?restoreCanvasEdgeSliver(original.data,returned.data,merged.data,mask,c.width,c.height,p.shade,settings.maxHalo+settings.feather):0;
    if(settings.screenTransition)merged.texture=matchScreenTransition(local.data,returned.data,merged.data,mask,c.width,c.height)+restoreScreenLattice(local.data,returned.data,merged.data,mask,c.width,c.height);
    preserveOutsideMask(merged.data,returned.data,boundedWriteMask(mask,c.width,c.height,strict?0:budget));
-   returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,tones:[{applied:!!local.changed,coreTone:local.changed,frameRim:frameRim+border,fringe:merged.changed+gapRim+residual,join:(merged.rim||0)+gapRim+residual,texture:merged.texture||0,warning:merged.warning||(!rects&&!r.gridVerified)}]};
+   returned.data.set(merged.data);x.putImageData(returned,0,0);return {blob:await png(c),n:merged.core,width:b.width,median:r.pixelMedian,frameVerified:!!r.frameVerified,sparseFrame:!!r.sparseFrame,tones:[{applied:!!local.changed,coreTone:local.changed,frameRim:frameRim+border,fringe:merged.changed+gapRim+residual,join:(merged.rim||0)+gapRim+residual,texture:merged.texture||0,warning:merged.warning||(!rects&&!r.gridVerified)}]};
  }finally{b.close();c.width=c.height=1;}
 }
 async function composePair(p,source,returnedFile){
@@ -452,7 +459,7 @@ function presentPair(p,result){
   restoredURL=URL.createObjectURL(restoredBlob);returnedURL=URL.createObjectURL(result.alignedBlob||p.pair.file);
   $("restoredImage").src=restoredURL;$("restoredImage").hidden=false;$("restoreWaiting").hidden=true;$("returnedImage").src=returnedURL;
   $("returnPreview").hidden=false;applyCompareZoom();
-  status("恢复 "+result.n+" 像素 · "+(result.sourceLabel||"对应原图")+(result.referenceNote?" · "+result.referenceNote:"")+(result.tones?" · 窄边清理 "+result.tones.reduce((n,t)=>n+(t.fringe||0),0)+" 像素 · 接缝细线修正 "+result.tones.reduce((n,t)=>n+(t.join||0),0)+" 像素"+(result.tones.some(t=>t.texture)?" · 选区内网点过渡 "+result.tones.reduce((n,t)=>n+(t.texture||0),0)+" 像素":""):"")+" · "+(result.localRects?"局部矩形 "+result.localRects+" 处":result.frameVerified?"整页横纵缩放校验（请仔细核对）":"全局映射（请仔细核对）")+(result.rects?.some(q=>q.inferredEdge!==undefined)?" · 存在几何估算边界，请核对接缝":"")+(result.tones?" · 色调校正 "+result.tones.filter(t=>t.applied).length+" 处 · 选区内色调校正 "+result.tones.reduce((n,t)=>n+(t.coreTone||0),0)+" 像素 · 页沿窄条修正 "+result.tones.reduce((n,t)=>n+(t.frameRim||0),0)+" 像素 · 位移校正 "+result.tones.filter(t=>t.geometry).length+" 处"+(result.tones.some(t=>t.warning)?" · 注意：部分接缝仍不可靠，须人工检查":""):"")+" · 全局误差 "+result.median.toFixed(2)+" px；"+(pairIsApproved(p)?"已确认对应关系。":"请检查两图对应位置后确认。"));
+  status("恢复 "+result.n+" 像素 · "+(result.sourceLabel||"对应原图")+(result.referenceNote?" · "+result.referenceNote:"")+(result.tones?" · 窄边清理 "+result.tones.reduce((n,t)=>n+(t.fringe||0),0)+" 像素 · 接缝细线修正 "+result.tones.reduce((n,t)=>n+(t.join||0),0)+" 像素"+(result.tones.some(t=>t.texture)?" · 选区内网点过渡 "+result.tones.reduce((n,t)=>n+(t.texture||0),0)+" 像素":""):"")+" · "+(result.localRects?"局部矩形 "+result.localRects+" 处":result.sparseFrame?"大遮盖校验（请仔细核对）":result.frameVerified?"整页横纵缩放校验（请仔细核对）":"全局映射（请仔细核对）")+(result.rects?.some(q=>q.inferredEdge!==undefined)?" · 存在几何估算边界，请核对接缝":"")+(result.tones?" · 色调校正 "+result.tones.filter(t=>t.applied).length+" 处 · 选区内色调校正 "+result.tones.reduce((n,t)=>n+(t.coreTone||0),0)+" 像素 · 页沿窄条修正 "+result.tones.reduce((n,t)=>n+(t.frameRim||0),0)+" 像素 · 位移校正 "+result.tones.filter(t=>t.geometry).length+" 处"+(result.tones.some(t=>t.warning)?" · 注意：部分接缝仍不可靠，须人工检查":""):"")+" · 全局误差 "+result.median.toFixed(2)+" px；"+(pairIsApproved(p)?"已确认对应关系。":"请检查两图对应位置后确认。"));
 }
 async function showPair(p){if(!pairIsCurrent(p))return;if(p.pair.composed){presentPair(p,cachedPreview(p)??await composePair(p,bitmap,p.pair.file));}else{clearRestored();compareWidth=p.pair.width;if(!compareWidth){const b=await decode(p.pair.file);try{compareWidth=p.pair.width=b.width;}finally{b.close();}}returnedURL=URL.createObjectURL(p.pair.file);$("returnedImage").src=returnedURL;$("returnPreview").hidden=false;applyCompareZoom();status("返回图已导入："+literal(p.pair.file.name)+"。点击恢复遮盖区域。");}}
 $("restoreCurrent").onclick=()=>run(async()=>{const p=current();if(!pairIsCurrent(p))throw Error("先导入对应返回图");status("正在恢复当前页…");await yieldUI();const result=await composePair(p,bitmap,p.pair.file);p.pair.composed=true;setPairApproval(p,false);presentPair(p,result);showWorkspace("review");});
