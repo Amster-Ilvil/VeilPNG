@@ -1,13 +1,14 @@
-import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs?v=1.7.3";
+import {verifyContext,verifyCover} from "./return-confidence.mjs?v=1.7.4";
+import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs?v=1.7.4";
 import {installMirage} from "./mirage-ui.mjs?v=1.7.2";
 import {showWorkspace} from "./studio.mjs?v=1.7.2";
 import {snapshotFile,snapshotInputs,readableError} from "./local-file.mjs?v=1.0";
 import {exportFilename} from "./naming.mjs?v=1.0";
-import {maskFor,zipStore} from "./core.mjs?v=web-audit-04";
+import {maskFor,zipStore,crc32} from "./core.mjs?v=web-audit-04";
 import {sourceHash,maskRecord,loadMaskRecord,restoreRGBA} from "./return-core.mjs?v=web-audit-04";
 import {pairIsCurrent,pairIsApproved,attachPair,invalidatePair,setPairApproval,reviewedPages,invalidateReferenceReview} from "./pairing.mjs?v=web-audit-01";
 import {validRole,checkpoint,validateWorkspaceRecord} from "./project.mjs?v=web-audit-04";
-import {registerGray,toPixels,invert,transform,transferMask,canvasPixelTransform} from "./registration.mjs?v=1.7.3";
+import {registerGray,toPixels,invert,transform,transferMask,canvasPixelTransform} from "./registration.mjs?v=1.7.4";
 import {projectedMask,assertMaskBounds,recoverRectangles,chooseMatch} from "./recovery.mjs?v=web-audit-01";
 import {largeCoverRect,verifySparseReturnFrame} from "./sparse-return-frame.mjs?v=1.7.3";
 import {verifiedReturnFrame} from "./verified-return-frame.mjs?v=1.5";
@@ -56,7 +57,18 @@ function cachedPreview(p){
 }
 const marked=p=>p&&p.ops.length>0;
 const ask=text=>window.confirm(message(text));
-function status(text){label(ui.status,text);label($("actionStatus"),text);}
+function status(text,error=false){
+  label(ui.status,text);
+  label($("actionStatus"),text);
+  ui.status.classList.toggle("issue",error);
+}
+function progress(index,total,text){
+  const bar=$("batchProgress");
+  bar.max=total;
+  bar.value=index;
+  bar.hidden=false;
+  status(text);
+}
 function controls(){
   const p=current();for(const x of [ui.files,ui.clearAll,ui.tool,ui.radius,ui.shade])x.disabled=busy;
   ui.undo.disabled=busy||!p||!p.ops.length;ui.redo.disabled=busy||!p||!p.redo.length;ui.clearMask.disabled=busy||!p||!p.ops.length;
@@ -88,7 +100,7 @@ function controls(){
     if(b.getAttribute("aria-current")!==String(i===index))b.setAttribute("aria-current",String(i===index));
   });
 }
-async function run(fn){if(busy)return;busy=true;drag=null;guide();controls();try{await fn();}catch(e){status("操作失败："+String(readableError(e).message||e));}finally{busy=false;controls();}}
+async function run(fn){if(busy)return;busy=true;drag=null;guide();controls();try{await fn();}catch(e){status("操作失败："+String(readableError(e).message||e),true);}finally{$("batchProgress").hidden=true;busy=false;controls();}}
 async function decode(file){
   if(file.size>MAX)throw Error("文件超过 20 MB");
   const sig=new Uint8Array(await file.slice(0,24).arrayBuffer());
@@ -99,16 +111,24 @@ async function decode(file){
   if(webp)webpDimensions(new Uint8Array(await file.arrayBuffer()));
   if(png){const d=new DataView(sig.buffer);const w=d.getUint32(16),h=d.getUint32(20);if(!w||!h||w*h>LIMIT||w>12000||h>12000)throw Error("PNG 尺寸超限");
     const raw=new Uint8Array(await file.arrayBuffer()),v=new DataView(raw.buffer);let i=8;
-    while(i+12<=raw.length){const n=v.getUint32(i);if(n>raw.length-i-12)throw Error("PNG 数据不完整");if(raw[i+4]===97&&raw[i+5]===99&&raw[i+6]===84&&raw[i+7]===76)throw Error("不支持动画 PNG");i+=n+12;}
+    let ended=false;
+    while(i+12<=raw.length){
+      const n=v.getUint32(i),type=String.fromCharCode(...raw.subarray(i+4,i+8));
+      if(n>raw.length-i-12||crc32(raw.subarray(i+4,i+8+n))!==v.getUint32(i+8+n))throw Error("PNG 数据不完整");
+      if(type==="acTL")throw Error("不支持动画 PNG");
+      i+=n+12;
+      if(type==="IEND"){ended=n===0;break;}
+    }
+    if(!ended||i!==raw.length)throw Error("PNG 数据不完整");
   }
   if(jpg){const raw=new Uint8Array(await file.arrayBuffer()),v=new DataView(raw.buffer);let i=2,found=false;while(i+4<=raw.length&&raw[i]===255){while(raw[i]===255)i++;const k=raw[i++];if(k===218||k===217)break;if(k===1||(k>=208&&k<=215))continue;if(i+2>raw.length)break;const n=v.getUint16(i);if(n<2||i+n>raw.length)break;if([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(k)){if(n<8)break;const h=v.getUint16(i+3),w=v.getUint16(i+5);if(!w||!h||w*h>LIMIT||w>12000||h>12000)throw Error("JPEG 尺寸超限");found=true;break;}i+=n;}if(!found)throw Error("无法读取 JPEG 尺寸");}
-  const b=await createImageBitmap(file);
+  const b=await createImageBitmap(file).catch(()=>{throw Error("图片解码失败，请检查文件是否损坏");});
   if(!b.width||!b.height||b.width*b.height>LIMIT||b.width>12000||b.height>12000){b.close();throw Error("图片尺寸超限");}return b;
 }
 function draw(b,p,c){
   if(c.width!==b.width)c.width=b.width;if(c.height!==b.height)c.height=b.height;
-  const x=c.getContext("2d",{alpha:false});
-  x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(b,0,0);
+  const x=c.getContext("2d");
+  x.clearRect(0,0,c.width,c.height);x.drawImage(b,0,0);
   if(!p.ops.length)return 0; // no mask buffer or full image readback for untouched pages
   // Draw integer-aligned opaque mask runs without reading back the bitmap.
   const w=c.width,h=c.height,mask=maskFor(w,h,p.ops);
@@ -149,7 +169,49 @@ async function previewSelection(target,prepared=null){
 $("modeReview").addEventListener("click",()=>{
  if($("returnPreview").hidden&&pairIsCurrent(current()))run(()=>previewSelection(current()));
 });
-ui.files.onchange=()=>{const incoming=Array.from(ui.files.files);ui.files.value="";run(async()=>{if(!incoming.length)return;if(pages.length+incoming.length>32||pages.reduce((s,p)=>s+p.file.size,0)+incoming.reduce((s,f)=>s+f.size,0)>TOTAL)throw Error("队列超过容量限制");for(const f of incoming){if(f.size>MAX)throw Error("单文件超过 20 MB");}const staged=[];for(const f of await snapshotInputs(incoming,TOTAL,MAX)){staged.push(await newPage(f,$("importRole").value));}const old=pages.length;pages.push(...staged);await select(old);markDirty();});};
+ui.files.onchange=()=>{
+  const incoming=Array.from(ui.files.files);
+  ui.files.value="";
+  run(async()=>{
+    if(!incoming.length)return;
+    const bytes=pages.reduce((s,p)=>s+p.file.size,0)+incoming.reduce((s,f)=>s+f.size,0);
+    if(pages.length+incoming.length>32||bytes>TOTAL)throw Error("队列超过容量限制");
+    for(const f of incoming)if(f.size>MAX)throw Error("单文件超过 20 MB");
+    const staged=[],files=await snapshotInputs(incoming,TOTAL,MAX);
+    for(const [i,f] of files.entries()){
+      progress(i+1,files.length,"正在导入 "+(i+1)+"/"+files.length+" · "+literal(f.name));
+      await yieldUI();
+      try{staged.push(await newPage(f,$("importRole").value));}
+      catch(e){throw Error(literal(f.name)+"："+(readableError(e).message||e));}
+    }
+    const old=pages.length;
+    pages.push(...staged);
+    await select(old);
+    markDirty();
+  });
+};
+for(const [id,input] of [["editWorkspace",ui.files],["reviewWorkspace",$("batchReturnFile")]]){
+  const area=$(id);
+  area.addEventListener("dragover",event=>{
+    if(!event.dataTransfer.types.includes("Files"))return;
+    event.preventDefault();
+    const ready=!busy&&(input===ui.files||!$("quickBatchReturn").disabled);
+    event.dataTransfer.dropEffect=ready?"copy":"none";
+    area.classList.toggle("drop-ready",ready);
+  });
+  area.addEventListener("dragleave",event=>{
+    if(!area.contains(event.relatedTarget))area.classList.remove("drop-ready");
+  });
+  area.addEventListener("drop",event=>{
+    event.preventDefault();
+    area.classList.remove("drop-ready");
+    if(busy||!event.dataTransfer.files.length)return;
+    if(input===ui.files)$("importRole").value="其他";
+    else if($("quickBatchReturn").disabled)return;
+    input.files=event.dataTransfer.files;
+    input.dispatchEvent(new Event("change"));
+  });
+}
 function point(e){const r=ui.gesture.getBoundingClientRect();return [Math.max(0,Math.min(ui.gesture.width-1,Math.floor((e.clientX-r.left)*ui.gesture.width/r.width))),Math.max(0,Math.min(ui.gesture.height-1,Math.floor((e.clientY-r.top)*ui.gesture.height/r.height)))];}
 let guideFrame=0,guideBounds=null;
 function guide(){
@@ -221,7 +283,7 @@ ui.exportAll.onclick=()=>run(async()=>{
  const plan=exportPlan(pages,links);
  if($("autosave").checked)await flushCheckpoint();else if(savedRevision!==revision){if(!ask("同时下载私人完整工程 ZIP 和公开中日 ZIP？私人包包含原图，仅供本地恢复，请勿外传。"))return;await saveProjectRecord();}
  const entries=[];let size=0;
- for(const {page,name:filename} of plan){status("正在编码 "+literal(filename));const b=await exportPage(page);if(!b)throw Error("选区失效，整批取消");size+=b.size;if(size>128*1024*1024)throw Error("导出超过 128 MB，请分批处理");entries.push({name:filename,data:new Uint8Array(await b.arrayBuffer())});}
+ for(const {page,name:filename} of plan){progress(entries.length+1,plan.length,"正在编码 "+literal(filename));const b=await exportPage(page);if(!b)throw Error("选区失效，整批取消");size+=b.size;if(size>128*1024*1024)throw Error("导出超过 128 MB，请分批处理");entries.push({name:filename,data:new Uint8Array(await b.arrayBuffer())});}
  download(new Blob(zipStore(entries),{type:"application/zip"}),"veilpng_CN_JP_redacted.zip");status("已生成一个公开 ZIP，包含 "+entries.length+" 张遮盖 PNG；私人完整工程单独保存。"+polygonNotice(plan.map(v=>v.page)));
 });
 
@@ -236,6 +298,7 @@ function syncReturnControls(){
   $("loadRecord").disabled=busy||!current();
   $("loadReturn").disabled=busy||!current()||count===0;
   const reviewed=reviewedPages(pages).length;
+  $("quickRestore").dataset.count=String(reviewed);
   $("exportRestored").disabled=busy||!restoredBlob||!pairIsCurrent(current())||!current()?.pair?.composed;
   $("exportBatch").disabled=busy||!reviewed;
   $("approvePair").disabled=busy||!restoredBlob||!pairIsCurrent(current());
@@ -268,19 +331,47 @@ $("recordFile").onchange=()=>{const picked=$("recordFile").files[0];$("recordFil
   if(p.ops.length&&!ask("替换当前页遮盖记录？"))return;
   p.ops=r.ops;p.shade=r.shade;p.redo=[];invalidatePair(p);invalidateLinkReview(p);render();markDirty();status("遮盖记录已恢复，原图 SHA-256 匹配。");
 });};
-function rgbaOf(b){
- const c=document.createElement("canvas");c.width=b.width;c.height=b.height;const x=c.getContext("2d",{alpha:false,willReadFrequently:true});
- try{x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(b,0,0);return x.getImageData(0,0,c.width,c.height);}finally{c.width=c.height=1;}
+function rgbaOf(b,opaque=true){
+ const c=document.createElement("canvas");c.width=b.width;c.height=b.height;
+ const x=c.getContext("2d",{alpha:!opaque,willReadFrequently:true});
+ try{
+   if(opaque){x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);}
+   x.drawImage(b,0,0);return x.getImageData(0,0,c.width,c.height);}finally{c.width=c.height=1;}
 }
-function matchPublic(p,source,b){
+function matchPublic(p,source,b,pixels=rgbaOf(b,false)){
  const c=document.createElement("canvas");try{
    if(!draw(source,p,c))throw Error("没有有效遮盖");
+   const mask=maskFor(c.width,c.height,p.ops);
+   const visible=rgbaOf(c),returned=hasTransparency(pixels)?rgbaOf(b):pixels;
+   const grid=estimateReturnGrid(c,b,mask,visible,returned);
+   if(grid){
+     try{return verifyReturn(grid,c,b,mask,visible,returned,pixels,p.shade);}
+     catch(error){if(grid.exactGrid)throw error;}
+   }
+   return verifyReturn(estimateReturn(p,c,b,mask,visible,returned),c,b,mask,visible,returned,pixels,p.shade);
+ }finally{c.width=c.height=1;}
+}
+function verifyReturn(result,c,b,mask,visible,returned,pixels,shade){
+   const matrix=verifyContext(result,visible,returned,mask);
+   const projected=projectedMask(mask,c.width,c.height,b.width,b.height,matrix);
+   const [a,rotation,offsetX,offsetY,cx=-rotation,cy=a]=matrix;
+   const snapped=[a,rotation,cx,cy].map(Math.round);
+   const orthogonalLattice=
+     snapped.every(v=>[-1,0,1].includes(v))&&
+     Math.abs(a-snapped[0])<1e-8&&Math.abs(rotation-snapped[1])<1e-8&&
+     Math.abs(cx-snapped[2])<1e-8&&Math.abs(cy-snapped[3])<1e-8&&
+     Math.abs(Math.abs(snapped[0]*snapped[3]-snapped[1]*snapped[2])-1)===0;
+   const integerGrid=orthogonalLattice&&Number.isInteger(offsetX)&&Number.isInteger(offsetY);
+   verifyCover(projected,pixels,shade,!integerGrid);
+   return {...result,matrix};
+}
+function estimateReturnGrid(c,b,mask,visible,returned){
    if(c.width===b.width&&c.height===b.height){
-     const a=c.getContext("2d").getImageData(0,0,c.width,c.height).data,t=rgbaOf(b).data;
-     if(a.every((v,i)=>v===t[i]))return {matrix:[1,0,0,0],inliers:100000,matches:100000,pixelMedian:0,gridVerified:true};
+     const a=visible.data,t=returned.data;
+     if(a.every((v,i)=>v===t[i]))return {matrix:[1,0,0,0],inliers:100000,matches:100000,pixelMedian:0,gridVerified:true,exactGrid:true};
      // Check visible context on the exact grid, without letting the mask's
      // artificial black/white edge dominate feature matching.
-     const mask=maskFor(c.width,c.height,p.ops),w=c.width,h=c.height;
+     const w=c.width,h=c.height;
      let total=0,good=0,texture=0,textureGood=0;
      for(let y=16;y<h-16;y+=4)for(let x=16;x<w-16;x+=4){let i=y*w+x;if(mask[i]||mask[i-16*w-16]||mask[i-16*w+16]||mask[i+16*w-16]||mask[i+16*w+16])continue;
        let k=i*4,d=Math.max(Math.abs(a[k]-t[k]),Math.abs(a[k+1]-t[k+1]),Math.abs(a[k+2]-t[k+2]));total++;if(d<=24)good++;
@@ -288,7 +379,8 @@ function matchPublic(p,source,b){
      }
      if(total>=64&&good/total>=.90&&texture>=20&&textureGood/texture>=.85)return {matrix:[1,0,0,0],inliers:good,matches:total,pixelMedian:0,gridVerified:true};
    }
-   const mask=maskFor(c.width,c.height,p.ops);
+}
+function estimateReturn(p,c,b,mask,visible,returned){
    try{
     const r=registerImages(c,b,true);
     if(r.preferFrame){
@@ -316,25 +408,42 @@ function matchPublic(p,source,b){
     const rect=largeCoverRect(p.ops,c.width,c.height,b.width,b.height);
     if(rect){
       const a=grayThumbnail(c),t=grayThumbnail(b,a.w);
-      const sparse=verifySparseReturnFrame(rect,rgbaOf(c),rgbaOf(b),a,t,p.shade);
+      const sparse=verifySparseReturnFrame(rect,visible,returned,a,t,p.shade);
       if(sparse){assertMaskBounds(mask,c.width,c.height,b.width,b.height,sparse.matrix);return sparse;}
     }
     const frame=verifiedReturnFrame(c,b,mask,p.shade);
     if(frame)return frame;
     // This size-based observation is diagnostic only. It cannot authorize a
     // pairing or a pixel write when the feature evidence has already failed.
-    if(hasChangedCoverLayout(mask,c.width,c.height,rgbaOf(b).data,b.width,b.height,p.shade)){
+    if(hasChangedCoverLayout(mask,c.width,c.height,returned.data,b.width,b.height,p.shade)){
       throw Error("配准未通过：回传图的部分遮盖内出现连续可见内容，可能不是同一份遮盖版本。为保留回传文字，请用本项目导出的同一遮盖图重新生成回传。");
     }
     throw previous;
    }
- }finally{c.width=c.height=1;}
+}
+function hasTransparency(image){
+  for(let i=3;i<image.data.length;i+=4)if(image.data[i]!==255)return true;
+  return false;
 }
 async function composeUsingSource(p,source,returnedFile){
  const b=await decode(returnedFile),c=document.createElement("canvas");
  try{
-   const r=matchPublic(p,source,b),m=r.matrix;
-   const settings=selectedBoundary(),strict=settings.exact,returnedPixels=rgbaOf(b).data;
+   const pixels=rgbaOf(b,false);
+   const r=matchPublic(p,source,b,pixels),m=r.matrix;
+   // Tone/halftone estimators assume opaque paper. Resample premultiplied
+   // RGBA once and keep the original coverage of both layers instead.
+   if(hasTransparency(pixels)||hasTransparency(rgbaOf(source,false))){
+     const mask=projectedMask(maskFor(source.width,source.height,p.ops),source.width,source.height,b.width,b.height,m);
+     c.width=b.width;c.height=b.height;
+     const ctx=c.getContext("2d",{willReadFrequently:true});
+     ctx.imageSmoothingQuality="high";
+     ctx.setTransform(...canvasPixelTransform(m));
+     ctx.drawImage(source,0,0);
+     const n=restoreRGBA(ctx.getImageData(0,0,c.width,c.height).data,pixels.data,mask);
+     ctx.putImageData(pixels,0,0);
+     return {blob:await png(c),n,width:b.width,median:r.pixelMedian,tones:[]};
+   }
+   const settings=selectedBoundary(),strict=settings.exact,returnedPixels=pixels.data;
    const rects=r.frameVerified?null:rectanglePlan(p.ops,p.shade,source.width,source.height,returnedPixels,b.width,b.height,m);
    if(!r.gridVerified&&rects&&rects.every(q=>q.dst[0]>=6&&q.dst[1]>=6&&q.dst[2]<b.width-6&&q.dst[3]<b.height-6&&q.src[0]>=6&&q.src[1]>=6&&q.src[2]<source.width-6&&q.src[3]<source.height-6&&(q.dst[2]-q.dst[0]+49)*(q.dst[3]-q.dst[1]+49)<=2000000)&&!rects.some((q,i)=>rects.some((v,j)=>i!==j&&q.dst[0]-24<=v.dst[2]&&q.dst[2]+24>=v.dst[0]&&q.dst[1]-24<=v.dst[3]&&q.dst[3]+24>=v.dst[1]))){
      c.width=b.width;c.height=b.height;const ctx=c.getContext("2d",{alpha:false,willReadFrequently:true});
@@ -355,7 +464,7 @@ async function composeUsingSource(p,source,returnedFile){
            const affine=strict?null:registeredPatchTransform(src,dst,m,r.pixelMedian,pad);
            if(affine){
              px.fillStyle="#fff";px.fillRect(0,0,patch.width,patch.height);
-             px.setTransform(...affine);
+             px.imageSmoothingQuality="high";px.setTransform(...affine);
              px.drawImage(original,0,0);px.setTransform(1,0,0,1,0,0);
            }else px.drawImage(original,src[0]-pad*sw/dw,src[1]-pad*sh/dh,sw+2*pad*sw/dw,sh+2*pad*sh/dh,0,0,patch.width,patch.height);
            const sourcePixels=px.getImageData(0,0,patch.width,patch.height),ref=ctx.getImageData(dst[0]-pad,dst[1]-pad,patch.width,patch.height);
@@ -392,7 +501,7 @@ async function composeUsingSource(p,source,returnedFile){
    const sourceMask=maskFor(source.width,source.height,p.ops);
    const mask=projectedMask(sourceMask,source.width,source.height,b.width,b.height,m);
    c.width=b.width;c.height=b.height;const x=c.getContext("2d",{alpha:false,willReadFrequently:true});
-   x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.setTransform(...canvasPixelTransform(m));x.drawImage(source,0,0);x.setTransform(1,0,0,1,0,0);
+   x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.imageSmoothingQuality="high";x.setTransform(...canvasPixelTransform(m));x.drawImage(source,0,0);x.setTransform(1,0,0,1,0,0);
    const original=x.getImageData(0,0,c.width,c.height);
    x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(b,0,0);
    const returned=x.getImageData(0,0,c.width,c.height);
@@ -471,7 +580,7 @@ $("restoreAll").onclick=()=>run(async()=>{
  for(const [k,i] of ids.entries()){
   const p=pages[i];let b;
   try{
-   status("正在恢复 "+(k+1)+"/"+ids.length+"："+literal(p.file.name));
+   progress(k+1,ids.length,"正在恢复 "+(k+1)+"/"+ids.length+"："+literal(p.file.name));
    await yieldUI();b=await decode(p.file);const result=await composePair(p,b,p.pair.file);
    p.pair.composed=true;setPairApproval(p,false);rememberPreview(p,result);done++;
    if(!preview)preview={i,result};
@@ -484,7 +593,7 @@ $("restoreAll").onclick=()=>run(async()=>{
   catch(e){detail=" 当前预览未打开："+(e.message||e)+"；可从列表重新选择。";}
  }
  status("本次已恢复 "+done+"/"+ids.length+" 页，未更改此前已恢复或确认的页面。"+
-  (failed.length?"待重试 "+failed.length+" 页："+failed.join("；")+"。":"请逐页确认。")+detail);
+  (failed.length?"待重试 "+failed.length+" 页："+failed.join("；")+"。":"请逐页确认。")+detail,failed.length>0);
 });
 $("loadReturn").onclick=()=>$("returnFile").click();
 $("returnFile").onchange=()=>{const picked=$("returnFile").files[0];$("returnFile").value="";if(!picked)return;run(async()=>{
@@ -494,7 +603,7 @@ $("returnFile").onchange=()=>{const picked=$("returnFile").files[0];$("returnFil
   const total=pages.reduce((sum,q)=>sum+(q!==p&&pairIsCurrent(q)?q.pair.file.size:0),0);
   if(total+f.size>TOTAL)throw Error("回传队列超过 80 MB，请分批处理");
   status("正在核对回传图…");await yieldUI();
-  const b=await decode(f);const width=b.width;try{const r=matchPublic(p,bitmap,b);projectedMask(maskFor(p.width,p.height,p.ops),p.width,p.height,b.width,b.height,r.matrix);}finally{b.close();}attachPair(p,f);p.pair.width=width;await showPair(p);showWorkspace("review");
+  const b=await decode(f);const width=b.width;try{matchPublic(p,bitmap,b);}finally{b.close();}attachPair(p,f);p.pair.width=width;await showPair(p);showWorkspace("review");
 });};
 $("approvePair").onchange=()=>{try{if(!restoredBlob||!current()?.pair?.composed)throw Error("请先恢复遮盖区域");setPairApproval(current(),$("approvePair").checked);status($("approvePair").checked?"已确认当前页，可导出。":"已取消确认。");}catch(e){status(e.message);}controls();};
 $("removePair").onclick=()=>{invalidatePair(current());clearRestored();status("当前回传图已移除。");controls();};
@@ -519,7 +628,7 @@ $("exportBatch").onclick=()=>run(async()=>{
   const entries=[];let total=0;
   for(const i of ids){
     const p=pages[i];if(!pairIsApproved(p))throw Error("配对状态已经失效");
-    status("正在恢复 "+(entries.length+1)+"/"+ids.length);
+    progress(entries.length+1,ids.length,"正在恢复 "+(entries.length+1)+"/"+ids.length);
     let source;
     try{
       const result=cachedPreview(p)??await composePair(p,source=await decode(p.file),p.pair.file);const {blob}=result;total+=blob.size;
@@ -649,7 +758,7 @@ function showAlignment(source,target,m){
   x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(target,0,0,c.width,c.height);
   const a=x.getImageData(0,0,c.width,c.height);
   x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);
-  x.setTransform(m[0]*scale,m[1]*scale,-m[1]*scale,m[0]*scale,m[2]*scale,m[3]*scale);x.drawImage(source,0,0);x.setTransform(1,0,0,1,0,0);
+  x.setTransform(...canvasPixelTransform(m).map((v,i)=>v*(i%2?c.height/target.height:c.width/target.width)));x.drawImage(source,0,0);x.setTransform(1,0,0,1,0,0);
   const b=x.getImageData(0,0,c.width,c.height);
   for(let i=0;i<a.data.length;i+=4){const u=Math.round((a.data[i]+a.data[i+1]+a.data[i+2])/3),v=Math.round((b.data[i]+b.data[i+1]+b.data[i+2])/3);a.data[i]=u;a.data[i+1]=v;a.data[i+2]=u;}
   x.putImageData(a,0,0);$("registrationPanel").hidden=false;
@@ -712,11 +821,12 @@ function clearImportReport(){
 function showImportReport(summary,rows,open){
  const detail=$("returnImportReport"),list=$("returnImportList");
  list.replaceChildren();for(const row of rows){const li=document.createElement("li");label(li,row);list.append(li);}
- label($("returnImportSummary"),summary);detail.hidden=false;detail.open=open;status(summary);
+ label($("returnImportSummary"),summary);detail.hidden=false;detail.open=open;status(summary,open);
 }
 async function matchOneReturn(file,role){
  const returned=await decode(file),width=returned.width,hits=[],failures=[],hint=roleFromPublicName(file.name);let tick=performance.now();
  try{
+  const pixels=rgbaOf(returned,false);
   for(const [i,p] of pages.entries()){
    if(!marked(p)||(role&&p.role!==role)||(hint&&p.role!==hint))continue;
    if(performance.now()-tick>=18){await yieldUI();tick=performance.now();}
@@ -724,19 +834,15 @@ async function matchOneReturn(file,role){
    // another match. Do not infer a winner from an incomplete candidate set.
    let src;try{src=await decode(p.file);}catch(e){throw Error("无法核对候选原图 "+literal(p.file.name)+"："+(e.message||e));}
    try{
-    const r=matchPublic(p,src,returned);
-    projectedMask(maskFor(p.width,p.height,p.ops),p.width,p.height,returned.width,returned.height,r.matrix);
+    const r=matchPublic(p,src,returned,pixels);
     hits.push({i,...r});
    }catch(e){failures.push(literal(p.file.name)+"："+(e.message||e));}
    finally{src.close();}
   }
  }finally{returned.close();}
+ if(hits.length>1)throw Error("存在多个近似匹配，请指定中日分组或逐页导入");
  try{return {i:chooseMatch(hits).i,width};}catch(e){
-  const candidates=hits.filter(r=>r.inliers>=20&&r.inliers/r.matches>=.35).sort((a,b)=>b.inliers-a.inliers);
-  if(candidates.length<2)throw Error((e.message||e)+(failures.length?"；"+failures.slice(0,3).join("；"):""));
-  const answer=prompt(message("返回图来源不唯一，请选择正确原图（输入编号；取消只跳过这一张）：\n"+literal(file.name)+"\n"+candidates.map((r,k)=>(k+1)+" · 第 "+(r.i+1)+" 页 ["+pages[r.i].role+"] "+literal(pages[r.i].file.name)+" · 内点 "+r.inliers+" · 误差 "+r.pixelMedian.toFixed(2)+" px").join("\n")));
-  if(answer===null||!/^\d+$/.test(answer.trim())||!candidates[Number(answer)-1])throw Error("来源不唯一，未指定有效原图；可逐页手动配对");
-  return {i:candidates[Number(answer)-1].i,width};
+  throw Error((e.message||e)+(failures.length?"；"+failures.slice(0,3).join("；"):""));
  }
 }
 function confirmImport(count,rows){
@@ -760,11 +866,12 @@ $("batchReturnFile").onchange=()=>{const input=Array.from($("batchReturnFile").f
   if(items.length+fileList.length>32||(bytes+=fileList.reduce((n,f)=>n+f.size,0))>TOTAL)throw Error("本次回传超过 32 张或 80 MB，未修改现有配对；请分批导入");
   for(const f of fileList)items.push({file:f,label:/\.zip$/i.test(picked.name)?label+" / "+literal(f.name):label});
  }
- for(const entry of items){
-  status("正在识别回传图 "+entry.label);
+ for(const [i,entry] of items.entries()){
+  progress(i+1,items.length,"正在识别回传图 "+entry.label);
   try{await yieldUI();const {i,width}=await matchOneReturn(entry.file,role);if(!groups.has(i))groups.set(i,[]);groups.get(i).push({...entry,width});}
   catch(e){errors.push(entry.label+"："+(e.message||e));}
  }
+ $("batchProgress").hidden=true;
  const staged=new Map(),accepted=[];
  for(const [i,matches] of groups){
   const p=pages[i],name="第 "+(i+1)+" 页 ["+validRole(p.role)+"] "+literal(p.file.name);

@@ -29,7 +29,11 @@ export function canvasPixelTransform(m){
 export function registerGray(a,b,includePoints=false){
   if(a.w<30||b.w<30||a.h!==b.h||a.h>800||a.w>1600||b.w>1600||a.data.length!==a.w*a.h||b.data.length!==b.w*b.h)throw Error('配准缩略图无效');
   const pairs=matches(features(a.data,a.w,a.h),features(b.data,b.w,b.h));let best=[];const limit=Math.min(pairs.length,160);
-  function inliers(m){return pairs.filter(([p,q])=>{const [x,y]=transform(m,p.x,p.y);return Math.hypot(x-q.x,y-q.y)<=3.5;});}
+  function inliers(m){return pairs.filter(([p,q])=>{
+    const dx=m[0]*p.x-m[1]*p.y+m[2]-q.x;
+    const dy=m[1]*p.x+m[0]*p.y+m[3]-q.y;
+    return dx*dx+dy*dy<=3.5*3.5;
+  });}
   for(let i=0;i<limit;i++)for(let j=i+1;j<limit;j++){const p=pairs[i][0],q=pairs[j][0];if(Math.hypot(p.x-q.x,p.y-q.y)<45)continue;const m=fit([pairs[i],pairs[j]]),s=Math.hypot(m[0],m[1]);if(s<.7||s>1.4||Math.abs(Math.atan2(m[1],m[0]))>.3)continue;const inl=inliers(m);if(inl.length>best.length)best=inl;}
   if(best.length<12||best.length/pairs.length<.25)throw Error('自动配准置信度不足，请分别标记');
   const m=fit(best),refined=inliers(m),final=fit(refined),xs=refined.map(p=>p[0].x),ys=refined.map(p=>p[0].y);
@@ -62,7 +66,13 @@ export function sparseFrameAnchors(a,b,rect){
   return {inliers:good.length,matches:Math.max(pairs.length,good.length),median:err[Math.floor(err.length/2)]};
 }
 
-export function toPixels(m,sourceScale,targetScale){return [m[0]*sourceScale/targetScale,m[1]*sourceScale/targetScale,m[2]/targetScale,m[3]/targetScale];}
+export function toPixels([a,b,x,y],sourceScale,targetScale){
+  // Apply the two half-pixel offsets around the thumbnail transform.
+  const ratio=sourceScale/targetScale,offset=(sourceScale-1)/2;
+  return [a*ratio,b*ratio,
+    (x+(a-b)*offset+.5)/targetScale-.5,
+    (y+(a+b)*offset+.5)/targetScale-.5];
+}
 export function invert(m){if(m.length===6){const [a,b,x,y,c,d]=m,det=a*d-b*c;if(Math.abs(det)<1e-10)throw Error('无效变换');return [d/det,-b/det,(c*y-d*x)/det,(b*x-a*y)/det,-c/det,a/det];}const [a,b,x,y]=m,d=a*a+b*b;if(d<1e-10)throw Error('无效变换');return [a/d,-b/d,(-a*x-b*y)/d,(b*x-a*y)/d];}
 // Test the same rounded dabs used by maskFor. Intersect the segment's
 // parameter range with the padded frame first, so long off-page segments
