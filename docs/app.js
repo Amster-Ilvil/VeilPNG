@@ -345,13 +345,13 @@ function matchPublic(p,source,b,pixels=rgbaOf(b,false)){
    const visible=rgbaOf(c),returned=hasTransparency(pixels)?rgbaOf(b):pixels;
    const grid=estimateReturnGrid(c,b,mask,visible,returned);
    if(grid){
-     try{return verifyReturn(grid,c,b,mask,visible,returned,pixels);}
+     try{return verifyReturn(grid,c,b,mask,visible,returned,pixels,p.shade);}
      catch(error){if(grid.exactGrid)throw error;}
    }
-   return verifyReturn(estimateReturn(p,c,b,mask,visible,returned),c,b,mask,visible,returned,pixels);
+   return verifyReturn(estimateReturn(p,c,b,mask,visible,returned),c,b,mask,visible,returned,pixels,p.shade);
  }finally{c.width=c.height=1;}
 }
-function verifyReturn(result,c,b,mask,visible,returned,pixels){
+function verifyReturn(result,c,b,mask,visible,returned,pixels,shade){
    const matrix=verifyContext(result,visible,returned,mask);
    const projected=projectedMask(mask,c.width,c.height,b.width,b.height,matrix);
    const [,,x,y]=matrix;
@@ -359,7 +359,7 @@ function verifyReturn(result,c,b,mask,visible,returned,pixels){
      const [tx,ty]=transform(matrix,u,v);
      return Math.hypot(tx-u-Math.round(x),ty-v-Math.round(y))<=.25;
    }));
-   verifyCover(projected,pixels,p.shade,!integerGrid);
+   verifyCover(projected,pixels,shade,!integerGrid);
    return {...result,matrix};
 }
 function estimateReturnGrid(c,b,mask,visible,returned){
