@@ -34,6 +34,18 @@ def verify(page, url, path, narrow):
     page.click("#modeReview")
     expect(page.locator("#emptyReturn")).to_be_disabled()
     page.click("#modeEdit")
+    # A broken file in a multi-file drop must leave the queue empty.
+    page.evaluate("""() => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(['bad'], 'broken.png'));
+        transfer.items.add(new File(['bad'], 'broken2.png'));
+        const area=document.querySelector('#editWorkspace');
+        for(const type of ['dragover','drop'])
+            area.dispatchEvent(new DragEvent(type,{dataTransfer:transfer, cancelable:true}));
+    }""")
+    expect(page.locator("#status.issue")).to_contain_text("broken.png")
+    expect(page.locator("#queue li")).to_have_count(0)
+    expect(page.locator("#batchProgress")).to_be_hidden()
     names, returns = [], []
     for seed in (9, 35):
         src = path / f"p{seed}.png"
@@ -89,6 +101,7 @@ def verify(page, url, path, narrow):
     expect(page.locator("#nextReview")).to_be_enabled()
     expect(page.locator("#approvePair")).not_to_be_checked()
     expect(page.locator("#exportBatch")).to_be_enabled()
+    expect(page.locator("#quickRestore")).to_have_attribute("data-count", "1")
     assert page.evaluate("testEncodes") == encodes, "next page unexpectedly recomposed"
     capture(page, "#exportBatch", path / "confirmed-only.zip")
     with ZipFile(path / "confirmed-only.zip") as result:

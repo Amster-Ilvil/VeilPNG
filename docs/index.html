@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'">
-<meta name="referrer" content="no-referrer"><title>VeilPNG Web 1.7.3 · 本地图片遮盖</title><link rel="stylesheet" href="studio.css?v=1.7.2"></head>
+<meta name="referrer" content="no-referrer"><title>VeilPNG Web 1.7.3 · 本地图片遮盖</title><link rel="stylesheet" href="studio.css?v=1.7.4"></head>
 <body>
 <a class="skip" href="#page-library">跳到页面与导入</a>
 <header class="top"><a class="brand" href="https://github.com/Amster-Ilvil/VeilPNG" target="_blank" rel="noopener noreferrer"><svg class="mark" aria-hidden="true" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#25664f"/><path fill="#fff" d="M5 7h7l5 11 5-11h6l-9 19h-5z"/><path fill="#fff" d="M4 14h14v5H4z"/></svg><h1>VeilPNG</h1><small>v1.7.3</small></a>
@@ -10,7 +10,7 @@
 <main class="studio">
 <aside class="library" id="page-library" aria-label="页面与导入" tabindex="-1">
 <div class="import-group"><h2><svg aria-hidden="true" focusable="false" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5h16v14H4V8m1 9 5-6 4 4 2-2 4 4M16 9h.1"/></svg>导入原图</h2>
-<button id="quickImport" class="import-main"><svg aria-hidden="true" focusable="false" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>选择图片</button>
+<button id="quickImport" title="可拖入多张原图到编辑区" class="import-main"><svg aria-hidden="true" focusable="false" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>选择图片</button>
 <div class="import-pair"><button id="importCN">中文原图</button><button id="importJP">日文原图</button></div>
 </div>
 <div class="queue-area"><div class="rail-head"><h2 id="queue-heading">页面队列</h2><details class="menu queue-menu"><summary>管理</summary><div class="dropdown"><details class="custom-import"><summary>自选分组</summary><label class="field"><span>分组</span><select id="importRole"><option value="其他">普通</option><option value="中">中文</option><option value="日">日文</option></select></label><input id="files" aria-label="导入所选分组的原图" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" multiple></details><p class="hint">最多 32 张；每张 ≤20 MB / 12 MP，合计 ≤80 MB。</p><button id="clearAll">清空全部图片</button></div></details></div>
@@ -37,7 +37,7 @@
 </aside></div>
 </section>
 <section id="reviewWorkspace" class="workspace" tabindex="-1" aria-label="回传复核" hidden>
-<div class="workspace-bar"><div><strong>回传复核</strong><small>导入图片，恢复后逐页核对</small></div><div class="actions"><a class="jump" href="#review-tools">恢复操作 ↓</a><button id="quickBatchReturn" class="primary"><svg aria-hidden="true" focusable="false" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>导入图片</button><button id="quickRestore">导出已确认 ZIP</button></div></div>
+<div class="workspace-bar"><div><strong>回传复核</strong><small>导入图片，恢复后逐页核对</small></div><div class="actions"><a class="jump" href="#review-tools">恢复操作 ↓</a><button id="quickBatchReturn" title="可拖入多张回传图或 ZIP 到复核区" class="primary"><svg aria-hidden="true" focusable="false" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>导入图片</button><button id="quickRestore">导出已确认 ZIP</button></div></div>
 <div class="workspace-grid"><div class="canvas-area"><div class="review-bar"><p id="pairSummary" class="small" aria-live="polite"></p><label class="field"><span>对照缩放</span><select id="compareZoom"><option value="fit">适合窗口</option><option value="100">100%</option><option value="200">200%</option></select></label></div><div id="reviewEmpty" class="review-empty"><svg aria-hidden="true" focusable="false" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5"/></svg><div><strong>尚未导入当前页回传图</strong><span>打开原图或私人 ZIP 后，导入需要恢复的图片。</span></div><button id="emptyReturn" class="primary">导入图片或 ZIP</button></div><div id="returnPreview" hidden><div class="compare-grid"><section><h3>回传图</h3><div class="compare-viewport" id="returnViewport"><img id="returnedImage" alt="回传图" class="compare-image"></div></section><section><h3>恢复结果（私人内容）</h3><div class="compare-viewport" id="restoredViewport"><p id="restoreWaiting" class="small">点击「恢复当前页」查看结果</p><img id="restoredImage" alt="恢复结果预览" class="compare-image" hidden></div></section></div></div></div>
 <aside class="inspector" id="review-tools" aria-label="恢复操作" tabindex="-1">
 <section class="tool-group"><div class="tool-heading"><h2><svg aria-hidden="true" focusable="false" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5v5h5M4 10a8 8 0 1 1 2 8"/></svg>恢复操作</h2><a class="jump" href="#reviewWorkspace">返回对照 ↑</a></div><details id="returnImportReport" hidden><summary id="returnImportSummary">本批导入结果</summary><ul id="returnImportList" class="small"></ul></details><label class="field"><span>回传来源</span><select id="returnRole"><option value="">自动识别</option><option value="中">中文原图</option><option value="日">日文原图</option><option value="其他">普通</option></select></label><button id="quickReturn">手动配对当前页</button><button id="restoreCurrent" class="primary">恢复当前页</button><button id="restoreAll" class="primary" title="只处理尚未恢复的回传页；保留已恢复和已确认结果">恢复全部待处理页</button></section>
@@ -99,6 +99,7 @@
   </div>
 </section>
 </main>
+<progress id="batchProgress" aria-labelledby="status" hidden></progress>
 <footer class="statusbar compact-footer"><span id="status" role="status" aria-live="polite" tabindex="0" aria-label="操作状态">尚未导入图片</span><span id="mirageFooter" hidden>双图仅在本机合成</span><strong id="nextAction" hidden></strong><p id="actionStatus" role="status" class="small" hidden></p><span class="footer-links">本地处理 · <a href="https://github.com/Amster-Ilvil/VeilPNG#隐私与使用限制" target="_blank" rel="noopener noreferrer">隐私说明</a> · <a href="https://github.com/Amster-Ilvil/VeilPNG" target="_blank" rel="noopener noreferrer">github.com/Amster-Ilvil/VeilPNG</a></span></footer>
 <input id="recoverFiles" type="file" accept=".zip,.png,application/zip,image/png" multiple hidden><input id="projectFile" type="file" accept=".zip,application/zip" hidden><input id="recordFile" type="file" accept=".json,application/json" hidden><input id="batchReturnFile" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.zip,application/zip" multiple hidden><input id="returnFile" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
 <dialog id="importConfirm" aria-labelledby="importConfirmTitle">
@@ -107,4 +108,4 @@
     <div class="actions"><button value="cancel" autofocus>取消</button><button value="import" class="primary">确认导入</button></div>
   </form>
 </dialog>
-<script type="module" src="app.js?v=1.7.3"></script></body></html>
+<script type="module" src="app.js?v=1.7.4"></script></body></html>
