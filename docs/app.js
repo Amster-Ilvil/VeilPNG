@@ -344,17 +344,24 @@ function matchPublic(p,source,b,pixels=rgbaOf(b,false)){
    if(!draw(source,p,c))throw Error("没有有效遮盖");
    const mask=maskFor(c.width,c.height,p.ops);
    const visible=rgbaOf(c),returned=hasTransparency(pixels)?rgbaOf(b):pixels;
-   const result=estimateReturn(p,c,b,mask,visible,returned);
+   const grid=estimateReturnGrid(c,b,mask,visible,returned);
+   if(grid){
+     try{return verifyReturn(grid,c,b,mask,visible,returned,pixels);}
+     catch(error){if(grid.exactGrid)throw error;}
+   }
+   return verifyReturn(estimateReturn(p,c,b,mask,visible,returned),c,b,mask,visible,returned,pixels);
+ }finally{c.width=c.height=1;}
+}
+function verifyReturn(result,c,b,mask,visible,returned,pixels){
    const matrix=verifyContext(result,visible,returned,mask);
    const projected=projectedMask(mask,c.width,c.height,b.width,b.height,matrix);
    verifyCover(projected,pixels,p.shade,!result.gridVerified);
    return {...result,matrix};
- }finally{c.width=c.height=1;}
 }
-function estimateReturn(p,c,b,mask,visible,returned){
+function estimateReturnGrid(c,b,mask,visible,returned){
    if(c.width===b.width&&c.height===b.height){
      const a=visible.data,t=returned.data;
-     if(a.every((v,i)=>v===t[i]))return {matrix:[1,0,0,0],inliers:100000,matches:100000,pixelMedian:0,gridVerified:true};
+     if(a.every((v,i)=>v===t[i]))return {matrix:[1,0,0,0],inliers:100000,matches:100000,pixelMedian:0,gridVerified:true,exactGrid:true};
      // Check visible context on the exact grid, without letting the mask's
      // artificial black/white edge dominate feature matching.
      const w=c.width,h=c.height;
@@ -365,6 +372,8 @@ function estimateReturn(p,c,b,mask,visible,returned){
      }
      if(total>=64&&good/total>=.90&&texture>=20&&textureGood/texture>=.85)return {matrix:[1,0,0,0],inliers:good,matches:total,pixelMedian:0,gridVerified:true};
    }
+}
+function estimateReturn(p,c,b,mask,visible,returned){
    try{
     const r=registerImages(c,b,true);
     if(r.preferFrame){
