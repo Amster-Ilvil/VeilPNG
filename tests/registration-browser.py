@@ -65,6 +65,9 @@ def cases():
     ImageDraw.Draw(public).rectangle(box, "black")
     yield "large-crop", src, public.crop((148, 84, 492, 684)), "WEBP", (1, 0, -148, -84)
     yield "small-shift", src, ImageChops.offset(public, 1, 0), "PNG", (1, 0, 1, 0)
+    fractional = public.transform(size, Image.Transform.AFFINE, (1, 0, 148.5, 0, 1, 84.5),
+                                  resample=Image.Resampling.BICUBIC)
+    yield "fractional-crop", src, fractional, "PNG", (1, 0, -148.5, -84.5)
     moved = src.copy()
     ImageDraw.Draw(moved).rectangle((206, 280, 396, 462), "black")
     yield "crop-moved-cover", src, moved.crop((29, 38, 611, 732)), "WEBP", None

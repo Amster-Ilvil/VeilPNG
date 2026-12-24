@@ -354,11 +354,14 @@ function matchPublic(p,source,b,pixels=rgbaOf(b,false)){
 function verifyReturn(result,c,b,mask,visible,returned,pixels,shade){
    const matrix=verifyContext(result,visible,returned,mask);
    const projected=projectedMask(mask,c.width,c.height,b.width,b.height,matrix);
-   const [,,x,y]=matrix;
-   const integerGrid=[0,c.width-1].every(u=>[0,c.height-1].every(v=>{
-     const [tx,ty]=transform(matrix,u,v);
-     return Math.hypot(tx-u-Math.round(x),ty-v-Math.round(y))<=.25;
-   }));
+   const [a,rotation,offsetX,offsetY,cx=-rotation,cy=a]=matrix;
+   const snapped=[a,rotation,cx,cy].map(Math.round);
+   const orthogonalLattice=
+     snapped.every(v=>[-1,0,1].includes(v))&&
+     Math.abs(a-snapped[0])<1e-8&&Math.abs(rotation-snapped[1])<1e-8&&
+     Math.abs(cx-snapped[2])<1e-8&&Math.abs(cy-snapped[3])<1e-8&&
+     Math.abs(Math.abs(snapped[0]*snapped[3]-snapped[1]*snapped[2])-1)===0;
+   const integerGrid=orthogonalLattice&&Number.isInteger(offsetX)&&Number.isInteger(offsetY);
    verifyCover(projected,pixels,shade,!integerGrid);
    return {...result,matrix};
 }
