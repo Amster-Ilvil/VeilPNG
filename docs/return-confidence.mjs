@@ -25,11 +25,12 @@ function samples({data,width:w,height:h},mask,downsample){
 
 function residuals(points,m,{data,width:w,height:h}){
   const gray=i=>(data[4*i]+2*data[4*i+1]+data[4*i+2])/4;
-  let loss=0,good=0;
+  let loss=0,good=0,overlap=0;
   const cells=new Set();
   for(const p of points){
     const [x,y]=transform(m,p.x,p.y);
     if(x<0||y<0||x>=w-1||y>=h-1){loss+=64;continue;}
+    overlap++;
     const u=Math.floor(x),v=Math.floor(y),i=v*w+u;
     const dx=x-u,dy=y-v;
     const top=gray(i)*(1-dx)+gray(i+1)*dx;
@@ -41,7 +42,7 @@ function residuals(points,m,{data,width:w,height:h}){
       cells.add(Math.floor(x*4/w)+4*Math.floor(y*4/h));
     }
   }
-  return {loss,good,cells:cells.size};
+  return {loss,good,overlap,cells:cells.size};
 }
 
 // Correct quantization from the three-pixel feature grid. Hold out half
@@ -74,8 +75,8 @@ export function verifyContext(result,source,target,mask){
     }
   }
   const test=points.filter((_,i)=>i%2);
-  const {good,cells}=residuals(test,matrix,target);
-  if(good<12||cells<4||good<test.length*.62)
+  const {good,overlap,cells}=residuals(test,matrix,target);
+  if(good<12||cells<4||good<overlap*.62)
     throw Error('可见纹理不足、重复或不匹配，请核对原图与回传图');
   return matrix;
 }
