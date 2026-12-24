@@ -355,7 +355,12 @@ function matchPublic(p,source,b,pixels=rgbaOf(b,false)){
 function verifyReturn(result,c,b,mask,visible,returned,pixels){
    const matrix=verifyContext(result,visible,returned,mask);
    const projected=projectedMask(mask,c.width,c.height,b.width,b.height,matrix);
-   verifyCover(projected,pixels,p.shade,!result.gridVerified);
+   const [,,x,y]=matrix;
+   const integerGrid=[0,c.width-1].every(u=>[0,c.height-1].every(v=>{
+     const [tx,ty]=transform(matrix,u,v);
+     return Math.hypot(tx-u-Math.round(x),ty-v-Math.round(y))<=.25;
+   }));
+   verifyCover(projected,pixels,p.shade,!integerGrid);
    return {...result,matrix};
 }
 function estimateReturnGrid(c,b,mask,visible,returned){
