@@ -3,7 +3,6 @@ const copy = {
   "正在导入 ": ["取り込み中 ", "Importing "],
   "可拖入多张原图到编辑区": ["編集エリアに複数の原画をドロップできます", "Drop original images in the editor"],
   "可拖入多张回传图或 ZIP 到复核区": ["確認エリアに返却画像や ZIP をドロップできます", "Drop returned images or ZIPs in the review area"],
-  "JPEG 数据不完整": ["JPEG データが不完全です", "Incomplete JPEG data"],
   "图片解码失败，请检查文件是否损坏": ["画像を読み込めません。破損を確認してください", "Cannot decode the image. Check for file damage."],
   "可见纹理不足、重复或不匹配，请核对原图与回传图": ["特徴が不十分、反復、または不一致です。原画と返却画像を確認してください", "Too few distinct matching details. Check the original and returned image."],
   "回传遮盖缺失或移位，已停止恢复。请使用同一版本的遮盖图": ["マスクの欠落または位置ずれで復元を停止しました。同じ版を使用してください", "Restoration stopped because a cover is missing or displaced. Use the same masked version."],

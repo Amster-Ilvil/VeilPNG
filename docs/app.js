@@ -121,8 +121,7 @@ async function decode(file){
     }
     if(!ended||i!==raw.length)throw Error("PNG 数据不完整");
   }
-  if(jpg){const raw=new Uint8Array(await file.arrayBuffer()),v=new DataView(raw.buffer);if(raw.at(-2)!==255||raw.at(-1)!==217)throw Error("JPEG 数据不完整");
-    let i=2,found=false;while(i+4<=raw.length&&raw[i]===255){while(raw[i]===255)i++;const k=raw[i++];if(k===218||k===217)break;if(k===1||(k>=208&&k<=215))continue;if(i+2>raw.length)break;const n=v.getUint16(i);if(n<2||i+n>raw.length)break;if([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(k)){if(n<8)break;const h=v.getUint16(i+3),w=v.getUint16(i+5);if(!w||!h||w*h>LIMIT||w>12000||h>12000)throw Error("JPEG 尺寸超限");found=true;break;}i+=n;}if(!found)throw Error("无法读取 JPEG 尺寸");}
+  if(jpg){const raw=new Uint8Array(await file.arrayBuffer()),v=new DataView(raw.buffer);let i=2,found=false;while(i+4<=raw.length&&raw[i]===255){while(raw[i]===255)i++;const k=raw[i++];if(k===218||k===217)break;if(k===1||(k>=208&&k<=215))continue;if(i+2>raw.length)break;const n=v.getUint16(i);if(n<2||i+n>raw.length)break;if([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(k)){if(n<8)break;const h=v.getUint16(i+3),w=v.getUint16(i+5);if(!w||!h||w*h>LIMIT||w>12000||h>12000)throw Error("JPEG 尺寸超限");found=true;break;}i+=n;}if(!found)throw Error("无法读取 JPEG 尺寸");}
   const b=await createImageBitmap(file).catch(()=>{throw Error("图片解码失败，请检查文件是否损坏");});
   if(!b.width||!b.height||b.width*b.height>LIMIT||b.width>12000||b.height>12000){b.close();throw Error("图片尺寸超限");}return b;
 }
