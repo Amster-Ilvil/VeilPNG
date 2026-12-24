@@ -29,12 +29,12 @@ def pattern(seed):
     return img
 
 
-def encode(img, fmt="PNG", trim=0):
+def encode(img, fmt="PNG", trim=0, tail=b""):
     stream = io.BytesIO()
     if fmt == "JPEG":
         img = img.convert("RGB")
     img.save(stream, fmt, quality=93, lossless=True)
-    return base64.b64encode(stream.getvalue()[:stream.tell()-trim]).decode()
+    return base64.b64encode(stream.getvalue()[:stream.tell()-trim]+tail).decode()
 
 
 def cases():
@@ -60,6 +60,15 @@ def cases():
         moved = src.copy()
         ImageDraw.Draw(moved).rectangle((240, 280, 430, 462), "black")
         yield "moved-cover", src, moved, "PNG", None
+    src = pattern(90)
+    public = src.copy()
+    ImageDraw.Draw(public).rectangle(box, "black")
+    yield "large-crop", src, public.crop((148, 84, 492, 684)), "WEBP", (1, 0, -148, -84)
+    yield "small-shift", src, ImageChops.offset(public, 1, 0), "PNG", (1, 0, 1, 0)
+    moved = src.copy()
+    ImageDraw.Draw(moved).rectangle((206, 280, 396, 462), "black")
+    yield "crop-moved-cover", src, moved.crop((29, 38, 611, 732)), "WEBP", None
+    yield "jpeg-trailer", src, public, "JPEG", (1, 0, 0, 0)
     for name in ("flat", "periodic"):
         src = Image.new("RGBA", size, "#eeeeee")
         if name == "periodic":
@@ -120,7 +129,8 @@ def exercise(page, out):
     rows = []
     for i, (name, src, ret, fmt, truth) in enumerate(cases()):
         broken = name == "truncated"
-        args = [encode(src), encode(ret, fmt, 8 if broken else 0), box, broken]
+        tail = b"synthetic trailing metadata" if name == "jpeg-trailer" else b""
+        args = [encode(src), encode(ret, fmt, 8 if broken else 0, tail), box, broken]
         start = time.perf_counter()
         row = page.evaluate("args=>exercise(args)", args)
         row.update(case=name, format=fmt, ms=round(1000*(time.perf_counter()-start)),
