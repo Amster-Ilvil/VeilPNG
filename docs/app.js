@@ -1,4 +1,4 @@
-import {verifyContext,verifyCover} from "./return-confidence.mjs?v=1.7.4";
+import {verifyContext} from "./return-confidence.mjs?v=1.7.5";
 import {t,onLanguageChange,message,label,literal,sourceMessage} from "./i18n.mjs?v=1.7.4";
 import {installMirage} from "./mirage-ui.mjs?v=1.7.2";
 import {showWorkspace} from "./studio.mjs?v=1.7.2";
@@ -345,24 +345,30 @@ function matchPublic(p,source,b,pixels=rgbaOf(b,false)){
    const visible=rgbaOf(c),returned=hasTransparency(pixels)?rgbaOf(b):pixels;
    const grid=estimateReturnGrid(c,b,mask,visible,returned);
    if(grid){
-     try{return verifyReturn(grid,c,b,mask,visible,returned,pixels,p.shade);}
+     try{return verifyReturn(grid,c,b,mask,visible,returned);}
      catch(error){if(grid.exactGrid)throw error;}
    }
-   return verifyReturn(estimateReturn(p,c,b,mask,visible,returned),c,b,mask,visible,returned,pixels,p.shade);
+   return verifyReturn(estimateReturn(p,c,b,mask,visible,returned),c,b,mask,visible,returned);
  }finally{c.width=c.height=1;}
 }
-function verifyReturn(result,c,b,mask,visible,returned,pixels,shade){
-   const matrix=verifyContext(result,visible,returned,mask);
-   const projected=projectedMask(mask,c.width,c.height,b.width,b.height,matrix);
-   const [a,rotation,offsetX,offsetY,cx=-rotation,cy=a]=matrix;
-   const snapped=[a,rotation,cx,cy].map(Math.round);
-   const orthogonalLattice=
-     snapped.every(v=>[-1,0,1].includes(v))&&
-     Math.abs(a-snapped[0])<1e-8&&Math.abs(rotation-snapped[1])<1e-8&&
-     Math.abs(cx-snapped[2])<1e-8&&Math.abs(cy-snapped[3])<1e-8&&
-     Math.abs(Math.abs(snapped[0]*snapped[3]-snapped[1]*snapped[2])-1)===0;
-   const integerGrid=orthogonalLattice&&Number.isInteger(offsetX)&&Number.isInteger(offsetY);
-   verifyCover(projected,pixels,shade,!integerGrid);
+function verifyReturn(result,c,b,mask,visible,returned){
+   // An approximate same-size grid can still be a pixel off, so refine it
+   // before accepting. Exact pixels stay fixed. If that check fails, full
+   // registration gets another try. A registration or frame match that already
+   // succeeded stays importable, including returns whose cover pixels changed.
+   const candidate=result.gridVerified&&!result.exactGrid?{...result,gridVerified:false}:result;
+   let matrix=result.matrix,refined=false;
+   try{matrix=verifyContext(candidate,visible,returned,mask);refined=true;}
+   catch(error){
+     if(result.gridVerified&&!result.exactGrid)throw error;
+     matrix=result.matrix;
+   }
+   try{projectedMask(mask,c.width,c.height,b.width,b.height,matrix);}
+   catch(error){
+     if(!refined||matrix===result.matrix)throw error;
+     matrix=result.matrix;
+     projectedMask(mask,c.width,c.height,b.width,b.height,matrix);
+   }
    return {...result,matrix};
 }
 function estimateReturnGrid(c,b,mask,visible,returned){
@@ -840,7 +846,6 @@ async function matchOneReturn(file,role){
    finally{src.close();}
   }
  }finally{returned.close();}
- if(hits.length>1)throw Error("存在多个近似匹配，请指定中日分组或逐页导入");
  try{return {i:chooseMatch(hits).i,width};}catch(e){
   throw Error((e.message||e)+(failures.length?"；"+failures.slice(0,3).join("；"):""));
  }

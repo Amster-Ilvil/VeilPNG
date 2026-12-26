@@ -80,32 +80,3 @@ export function verifyContext(result,source,target,mask){
     throw Error('可见纹理不足、重复或不匹配，请核对原图与回传图');
   return matrix;
 }
-
-export function verifyCover(mask,{data,width:w,height:h},shade,resampled){
-  const solid=i=>{
-    const p=i*4;
-    return data[p+3]===255&&Math.max(Math.abs(data[p]-shade),
-      Math.abs(data[p+1]-shade),Math.abs(data[p+2]-shade))<=48;
-  };
-  for(let i=0;i<mask.length;i++){
-    if(!mask[i]||solid(i))continue;
-    // Allow resampling only at the perimeter and only next to a verified
-    // covered neighbour. A detached missing island cannot borrow evidence.
-    const x=i%w,y=Math.floor(i/w);
-    let edge=false,supported=false;
-    for(let row=Math.max(0,y-1);row<=Math.min(h-1,y+1);row++){
-      for(let col=Math.max(0,x-1);col<=Math.min(w-1,x+1);col++){
-        const neighbour=row*w+col;
-        if(!mask[neighbour])edge=true;
-        else if(solid(neighbour))supported=true;
-      }
-    }
-    // JPEG chroma subsampling can tint a dark corner without changing
-    // luminance. Never use it as independent evidence for an island.
-    const p=i*4;
-    const luminance=(data[p]+2*data[p+1]+data[p+2])/4;
-    const chromaBleed=data[p+3]===255&&Math.abs(luminance-shade)<=28;
-    if(!supported||!(chromaBleed||(resampled&&edge)))
-      throw Error('回传遮盖缺失或移位，已停止恢复。请使用同一版本的遮盖图');
-  }
-}

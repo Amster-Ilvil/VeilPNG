@@ -55,11 +55,11 @@ def cases():
         yield "enlarge", src, public.resize((800, 960)), "PNG", (1.25, 0, .125, .125)
         shifted = src.copy()
         ImageDraw.Draw(shifted).rectangle((206, 280, 396, 462), "black")
-        yield "one-pixel-cover", src, shifted, "PNG", None
-        yield "missing-cover", src, src, "PNG", None
+        yield "one-pixel-cover", src, shifted, "PNG", (1, 0, 0, 0)
+        yield "missing-cover", src, src, "PNG", (1, 0, 0, 0)
         moved = src.copy()
         ImageDraw.Draw(moved).rectangle((240, 280, 430, 462), "black")
-        yield "moved-cover", src, moved, "PNG", None
+        yield "moved-cover", src, moved, "PNG", (1, 0, 0, 0)
     src = pattern(90)
     public = src.copy()
     ImageDraw.Draw(public).rectangle(box, "black")
@@ -70,7 +70,7 @@ def cases():
     yield "fractional-crop", src, fractional, "PNG", (1, 0, -148.5, -84.5)
     moved = src.copy()
     ImageDraw.Draw(moved).rectangle((206, 280, 396, 462), "black")
-    yield "crop-moved-cover", src, moved.crop((29, 38, 611, 732)), "WEBP", None
+    yield "crop-moved-cover", src, moved.crop((29, 38, 611, 732)), "WEBP", (1, 0, -29, -38)
     yield "jpeg-trailer", src, public, "JPEG", (1, 0, 0, 0)
     for name in ("flat", "periodic"):
         src = Image.new("RGBA", size, "#eeeeee")
@@ -81,7 +81,7 @@ def cases():
         ret = src.copy()
         ImageDraw.Draw(ret).rectangle(box, "black")
         yield name, src, ret, "JPEG", None
-        yield name, src, ret, "PNG", None
+        yield name, src, ret, "PNG", (1, 0, 0, 0)
     src = pattern(44)
     for x in range(640):
         ImageDraw.Draw(src).line((x, 120, x, 520), (24, 115, 193, x % 256))
