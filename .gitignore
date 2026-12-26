@@ -28,14 +28,6 @@ artifacts/
 *.p12
 *.db
 *.sqlite*
-/tests/
+tests/
 examples/
-manga-remake-ui/target/
-manga-remake-ui/models/
-manga-remake-ui/dist/
-!manga-remake-ui/**/*.json
-!manga-remake-ui/**/*.png
-!manga-remake-ui/**/*.jpg
-!manga-remake-ui/**/tests/
-!manga-remake-ui/**/tests/**
 QA_REPORT*
