@@ -18,4 +18,6 @@
 
 恢复效果取决于两图的配准和外部编辑程度。网点与边缘可自动衔接，仍建议在原尺寸下核对。
 
+桌面重嵌工具见 [`manga-remake-ui/`](manga-remake-ui/README.md)：首次启动会自动安装推理环境并下载固定版本模型；macOS 使用 Application Support 目录，Apple Silicon 上 Koharu / RoMa 走 Metal。
+
 [MIT 许可](LICENSE)

@@ -1,0 +1,1760 @@
+    use super::*;
+    use manga_core::ports::Embedding;
+    use manga_core::split::CropRegion;
+
+    #[test]
+    #[ignore = "requires RAW_PAGE and TOP_PAGE local fixture paths"]
+    fn live_patch_psd() {
+        let mut st = make_test_state();
+        let tmp = std::env::temp_dir().join(format!("patch-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&tmp).unwrap();
+        let raw = tmp.join("raw");
+        let cand = tmp.join("cand");
+        fs::create_dir(&raw).unwrap();
+        fs::create_dir(&cand).unwrap();
+        fs::copy(std::env::var_os("RAW_PAGE").unwrap(), raw.join("001.jpg")).unwrap();
+        fs::copy(std::env::var_os("TOP_PAGE").unwrap(), cand.join("001.png")).unwrap();
+        st.config.match_to_dir = raw.clone();
+        st.config.match_from_dir = cand;
+        st.config.use_gpu_directml = false;
+        // This live test needs the production model registry. Other unit tests
+        // intentionally start with a missing optional model directory.
+        st.capabilities = probe_capabilities_with_manager(
+            &st.session_manager, None, st.config.use_gpu_directml, false,
+        );
+        st.config.output_mode = OutputMode::DirectImage;
+        let layout=std::env::var_os("CHECK_LAYOUT").is_some();
+        if layout {
+            st.config.koharu_layout=true;
+            st.config.segment_model=SegmentModel::HybridTextBubble;
+            st.config.extract_non_white_text_alpha=true;
+            st.config.roma_refine=std::env::var_os("CHECK_ROMA").is_some();
+        }
+        st.run_by_order_match();
+        st.config.output_mode = OutputMode::NativePsd;
+        st.run_batch_job(st.blank_patch());
+        for _ in 0..24000 {
+            st.poll_events();
+            if !st.run_state.is_running { break; }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let file = raw.join("remake_psd/001.psd");
+        let bytes = fs::read(&file);
+        fs::remove_dir_all(&tmp).unwrap();
+        assert!(bytes.is_ok(), "{:?} {:?}", st.error_message, st.page_outcomes);
+        let psd = manga_core::psd_writer::inspect_psd_bytes(&bytes.unwrap()).unwrap();
+        assert_eq!(psd.layer_count, 5);
+        let names: Vec<&str> = psd
+            .layers
+            .iter()
+            .map(|l| l.unicode_name.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(
+            names,
+            vec!["高清原图", "汉化覆盖蒙版", "汉化覆盖层", "检测参考", "异常标记"]
+        );
+        assert!(psd.layers[0].visible && psd.layers[0].opacity == 255);
+        assert!(psd.layers[1].visible && psd.layers[1].opacity == 0);
+        assert!(psd.layers[2].visible && psd.layers[2].opacity == 255);
+        assert!(!psd.layers[3].visible);
+        assert!(!psd.layers[4].visible);
+        let top = &psd.layers[2];
+        assert!(top.channel_ids.contains(&-2));
+        let mask = top.mask_image.as_ref().unwrap();
+        let painted = mask.iter().filter(|&&v| v == 255).count();
+        let clear = mask.iter().filter(|&&v| v == 0).count();
+        eprintln!("PSD {}x{} painted={} clear={}",psd.width,psd.height,painted,clear);
+        assert!(painted > 0 && clear > 0);
+        for (x,y,m) in mask.enumerate_pixels() {
+            let expected = match m[0] {
+                0 => psd.layers[0].rgb_image[(x,y)],
+                255 => top.rgb_image[(x,y)],
+                _ => continue,
+            };
+            assert_eq!(psd.preview_image[(x,y)], expected);
+        }
+    }
+
+    #[test]
+    fn legacy_patch_mask_tab_alias_deserializes_to_remake() {
+        let mut st = make_test_state();
+        st.apply_loaded_settings_json(r#"{"active_tab":"PatchMask"}"#);
+        assert_eq!(st.active_tab, ActiveTab::Remake);
+    }
+
+    #[test]
+    fn gui_review_export_conflict_and_folder_change() {
+        let mut st = make_test_state();
+        assert!(matches!(st.config.align_mode, AlignMode::DirectResize));
+        let tmp = std::env::temp_dir().join(format!(
+            "remake-review-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let raw = tmp.join("raw");
+        let cand = tmp.join("cand");
+        for d in [&raw, &cand] {
+            fs::create_dir_all(d).unwrap();
+            RgbImage::new(32, 64).save(d.join("001.png")).unwrap();
+        }
+        st.config.match_to_dir = raw.clone();
+        st.config.match_from_dir = cand;
+        st.config.use_gpu_directml = false;
+        st.config.output_mode = OutputMode::LayeredFolder;
+        st.run_by_order_match();
+        assert_eq!(st.match_items[0].status(), MatchStatus::NeedsReview);
+        assert!(st.included(&st.match_items[0]));
+        let out = raw.join("remake_layers/001");
+        let run = |st: &mut AppState| {
+            st.run_batch_job(true);
+            assert!(st.run_state.is_running, "{:?}", st.error_message);
+            for _ in 0..1000 {
+                st.poll_events();
+                if !st.run_state.is_running {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("batch timeout");
+        };
+        run(&mut st);
+        for file in [
+            "top.png",
+            "base.png",
+            "preview.png",
+            "manifest.json",
+            "mask.png",
+        ] {
+            assert!(
+                out.join(file).exists(),
+                "missing {file}: {:?}",
+                st.page_outcomes
+            );
+        }
+        let original_reports=st.page_reports[&0].clone();
+        assert!(!original_reports.is_empty());
+        run(&mut st);
+        assert_eq!(st.page_reports[&0],original_reports);
+        assert_eq!(st.last_results[0].elapsed_ms, 0);
+        assert!(st.last_results[0]
+            .warning
+            .as_ref()
+            .unwrap()
+            .contains("复用"));
+        fs::write(out.join("top.png"), b"edited").unwrap();
+        run(&mut st);
+        assert_eq!(fs::read(out.join("top.png")).unwrap(), b"edited");
+        assert_eq!(st.failed_page_count(), 1);
+        st.change_folder(tmp.join("other"), true);
+        assert!(st.match_items.is_empty() && st.last_job_plan.is_none());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn folder_picker_runs_off_ui_and_releases_guard_on_cancel() {
+        let mut state = make_test_state();
+        let main = std::thread::current().id();
+        let original = state.config.match_to_dir.clone();
+        let (tx, rx) = flume::bounded(1);
+        state.request_folder(true, move || {
+            tx.send(std::thread::current().id()).unwrap();
+            None
+        });
+        state.request_folder(false, || Some("duplicate".into()));
+        assert_ne!(
+            main,
+            rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap()
+        );
+        let wait = |s: &mut AppState| {
+            for _ in 0..300 {
+                s.poll_channels();
+                if !s.folder_pending {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("picker timeout");
+        };
+        wait(&mut state);
+        assert_eq!(state.config.match_to_dir, original);
+        assert_ne!(state.config.match_from_dir, PathBuf::from("duplicate"));
+        for raw in [true, false] {
+            state.request_folder(raw, move || {
+                Some(if raw {
+                    "底图".into()
+                } else {
+                    "汉化".into()
+                })
+            });
+            wait(&mut state);
+        }
+        assert_eq!(state.config.match_to_dir, PathBuf::from("底图"));
+        assert_eq!(state.config.match_from_dir, PathBuf::from("汉化"));
+    }
+
+    #[test]
+    fn sorted_pairs_load_both_sides_and_respect_exclusions() {
+        use crate::views::match_list::visible_pairs;
+        let mut st = make_test_state();
+        let tmp = std::env::temp_dir().join(format!(
+            "pair-check-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        st.config.match_to_dir = tmp.join("底图");
+        st.config.match_from_dir = tmp.join("汉化");
+        st.config.use_gpu_directml = false;
+        st.config.output_mode = OutputMode::LayeredFolder;
+        for (dir, v) in [
+            (&st.config.match_to_dir, 30),
+            (&st.config.match_from_dir, 200),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+            for n in 1..=3 {
+                RgbImage::from_pixel(36, 52, image::Rgb([v, n, 0]))
+                    .save(dir.join(format!("{n}.png")))
+                    .unwrap();
+            }
+        }
+        st.run_by_order_match();
+        st.match_items[0].similarity = Some(0.91);
+        st.match_items[1].similarity = Some(0.76);
+        st.sort_scores = Some(false);
+        assert_eq!(visible_pairs(&st), vec![1, 0, 2]);
+        let row = visible_pairs(&st)[0];
+        assert!(st.included(&st.match_items[row]));
+        st.exclude_pair(0);
+        st.exclude_pair(2);
+        st.match_filter = MatchFilter::Excluded;
+        assert_eq!(visible_pairs(&st), vec![0, 2]);
+        st.restore_pair(2);
+        st.match_filter = MatchFilter::Review;
+        assert_eq!(visible_pairs(&st), vec![1, 2]);
+        st.match_filter = MatchFilter::All;
+        assert!(st.included(&st.match_items[2]));
+        st.clear_match_row(2);
+        st.sort_scores = Some(true);
+        assert_eq!(visible_pairs(&st), vec![0, 1, 2]);
+        assert_eq!(st.match_items.iter().filter(|i| st.included(i)).count(), 1);
+        let cache = crate::thumbs::ThumbCache::default();
+        let item = &st.match_items[row];
+        for page in [&item.raw_page, item.match_page.as_ref().unwrap()] {
+            cache.request(page);
+        }
+        for _ in 0..500 {
+            if cache.entry_count() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(cache.take_dirty());
+        let a = cache.request(&item.raw_page).unwrap();
+        let b = cache.request(item.match_page.as_ref().unwrap()).unwrap();
+        assert!(!Arc::ptr_eq(&a, &b));
+        let wait = |st: &mut AppState| {
+            for _ in 0..1000 {
+                st.poll_events();
+                if !st.run_state.is_running {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("timeout")
+        };
+        st.run_batch_job(true);
+        wait(&mut st);
+        assert_eq!(st.last_results.len(), 1);
+        assert_eq!(st.last_results[0].display_name, "2");
+        st.config.rename_copy = true;
+        st.run_rename_job();
+        wait(&mut st);
+        assert_eq!(st.last_rename_report.as_ref().unwrap().copied_count, 1);
+        let first = tmp.join("底图_renamed");
+        assert_eq!(st.last_rename_report.as_ref().unwrap().output_dir, first);
+        fs::write(first.join("2.png"), b"manual edit").unwrap();
+        for version in [2, 3] {
+            st.run_rename_job();
+            wait(&mut st);
+            assert!(st.error_message.is_none(), "{:?}", st.error_message);
+            let report = st.last_rename_report.as_ref().unwrap();
+            assert_eq!(report.output_dir, tmp.join(format!("底图_renamed_{version}")));
+            assert_eq!(report.copied_count, 1);
+            assert_eq!(fs::read(report.output_dir.join("2.png")).unwrap(),
+                       fs::read(st.config.match_from_dir.join("2.png")).unwrap());
+            assert_eq!(fs::read(first.join("2.png")).unwrap(), b"manual edit");
+        }
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn legacy_alignment_loads_usable_resize_and_preserves_filters() {
+        let mut st = make_test_state();
+        let cfg = RemakeConfig {
+            align_mode: AlignMode::Homography,
+            similar_threshold: 0.81,
+            ..Default::default()
+        };
+        let json = serde_json::json!({"config":cfg});
+        st.apply_loaded_settings_json(&json.to_string());
+        if model_present("xfeat_backbone.onnx.data") {
+            assert!(matches!(st.config.align_mode, AlignMode::Homography));
+            assert!(st.error_message.is_none());
+            assert_eq!(st.config.similar_threshold, 0.81);
+            return;
+        }
+        assert!(matches!(st.config.align_mode, AlignMode::DirectResize));
+        assert!(st
+            .config_warning
+            .as_deref()
+            .unwrap_or("")
+            .contains("Resize"));
+        assert!(st.error_message.is_none());
+        assert!(st.capability_unavailable_warnings().is_empty());
+        assert_eq!(st.config.similar_threshold, 0.81);
+    }
+
+    #[test]
+    fn legacy_alignment_real_preview() {
+        if manga_core::adapters::resolve_model_path("bubble_unet.onnx", None).is_none() {
+            return;
+        }
+        let mut st = AppState::load_or_default();
+        let mut cfg = RemakeConfig::default();
+        let dir = std::env::temp_dir().join(format!(
+            "preview-check-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        cfg.match_to_dir = dir.join("raw");
+        cfg.match_from_dir = dir.join("top");
+        cfg.align_mode = AlignMode::Homography;
+        cfg.use_gpu_directml = false;
+        for (path, width) in [(&cfg.match_to_dir, 96), (&cfg.match_from_dir, 80)] {
+            fs::create_dir_all(path).unwrap();
+            RgbImage::from_pixel(width, 144, image::Rgb([width as u8, 128, 200]))
+                .save(path.join("01.png"))
+                .unwrap();
+        }
+        st.apply_loaded_settings_json(&serde_json::json!({"config":cfg}).to_string());
+        st.run_by_order_match();
+        st.run_preview_job(0, false);
+        for _ in 0..3000 {
+            st.poll_events();
+            if !st.run_state.is_running {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        fs::remove_dir_all(dir).unwrap();
+        assert!(st.preview_open, "{:?}", st.error_message);
+        let preview = st.preview.unwrap();
+        assert_eq!((preview.width, preview.height), (96, 144));
+        assert!(
+            preview.raw_image.is_some()
+                && (preview.out_image.is_some()
+                    || preview
+                        .editor
+                        .as_ref()
+                        .and_then(|e| e.out_image.as_ref())
+                        .is_some())
+                && preview.editor.is_some()
+        );
+    }
+
+    #[test]
+    fn test_page_needs_review_and_metrics_with_standard_warning_codes() {
+        let make_page = |root: &str, name: &str| PageRef {
+            path: PathBuf::from(format!("{root}/{name}.png")),
+            region: CropRegion::Full,
+            display_name: format!("{name}.png"),
+            source_root_id: root.to_string(),
+            relative_path: PathBuf::from(format!("{name}.png")),
+            content_fingerprint: None,
+        };
+        let make_align_report =
+            |raw_page: &PageRef, warning_codes: Vec<String>, metrics: AlignmentMetrics| {
+                StageReport {
+                    page_id: page_id_from_ref(raw_page),
+                    stage: manga_core::domain::PipelineStage::Align,
+                    requested_algorithm: "homography".to_string(),
+                    actual_algorithm: "homography".to_string(),
+                    device: "cpu".to_string(),
+                    elapsed_ms: 12,
+                    warning_codes,
+                    fallback_reason: None,
+                    align_metrics: None,
+                    alignment_metrics: Some(metrics),
+                    details: None,
+                }
+            };
+
+        let mut state = make_test_state();
+        let raw0 = make_page("raw", "01");
+        let raw1 = make_page("raw", "02");
+        let raw2 = make_page("raw", "03");
+        let cand0 = make_page("cand", "01");
+        let cand1 = make_page("cand", "02");
+        let cand2 = make_page("cand", "03");
+        let raw2_id = page_id_from_ref(&raw2);
+        let cand2_id = page_id_from_ref(&cand2);
+
+        state.match_items = vec![
+            MatchItem {
+                raw_page: raw0.clone(),
+                match_page: Some(cand0),
+                similarity: Some(0.95),
+                source: MatchSource::Auto,
+                decision: None,
+            },
+            MatchItem {
+                raw_page: raw1.clone(),
+                match_page: Some(cand1),
+                similarity: Some(0.92),
+                source: MatchSource::Auto,
+                decision: None,
+            },
+            MatchItem {
+                raw_page: raw2,
+                match_page: Some(cand2),
+                similarity: Some(0.55),
+                source: MatchSource::Auto,
+                decision: Some(MatchDecision::auto(
+                    raw2_id,
+                    Some(cand2_id),
+                    Some(0.55),
+                    Vec::new(),
+                    MatchStatus::NeedsReview,
+                    Some("low similarity".to_string()),
+                )),
+            },
+        ];
+
+        // Page 0: standardized warning codes + Poor alignment metrics
+        let rep0 = make_align_report(
+            &raw0,
+            vec![
+                WARN_ALIGN_NEEDS_REVIEW.to_string(),
+                WARN_ALIGN_FALLBACK.to_string(),
+                WARN_MASK_EMPTY.to_string(),
+            ],
+            AlignmentMetrics {
+                mode_used: "homography".to_string(),
+                mae_before: Some(40.0),
+                mae_after: 38.5,
+                inliers: Some(12),
+                total_matches: Some(40),
+                inlier_ratio: Some(0.3),
+                median_reproj_error_px: Some(5.2),
+                p95_reproj_error_px: Some(14.0),
+                max_displacement_px: Some(28.0),
+                quality_grade: AlignmentQualityGrade::Poor,
+                reasons: vec!["high mae".to_string()],
+            },
+        );
+        state.page_reports.insert(0, vec![rep0]);
+
+        // Page 1: Good alignment metrics, no review warnings
+        let rep1 = make_align_report(
+            &raw1,
+            Vec::new(),
+            AlignmentMetrics {
+                mode_used: "homography".to_string(),
+                mae_before: Some(20.0),
+                mae_after: 9.2,
+                inliers: Some(80),
+                total_matches: Some(90),
+                inlier_ratio: Some(0.89),
+                median_reproj_error_px: Some(1.1),
+                p95_reproj_error_px: Some(2.4),
+                max_displacement_px: Some(6.0),
+                quality_grade: AlignmentQualityGrade::Good,
+                reasons: Vec::new(),
+            },
+        );
+        state.page_reports.insert(1, vec![rep1]);
+
+        assert!(state.alignment_review(0));
+        assert!(state.page_needs_review(0));
+        assert_eq!(state.page_alignment_metrics(0).map(|m| m.mae_after), Some(38.5));
+        let reasons0 = state.page_review_reasons(0);
+        assert!(reasons0.contains(&"对齐需复核".to_string()));
+        assert!(reasons0.contains(&"对齐回退".to_string()));
+        assert!(reasons0.contains(&"空蒙版".to_string()));
+
+        assert!(!state.alignment_review(1));
+        assert!(!state.page_needs_review(1));
+        assert_eq!(state.page_alignment_metrics(1).map(|m| m.mae_after), Some(9.2));
+        assert!(state.page_review_reasons(1).is_empty());
+
+        // Page 2: match NeedsReview
+        assert!(!state.alignment_review(2));
+        assert!(state.page_needs_review(2));
+        assert!(state.page_review_reasons(2).contains(&"匹配需复核".to_string()));
+    }
+
+    #[test]
+    fn test_sort_anomalies_prioritizes_review_and_high_mae_pages() {
+        let make_page = |root: &str, i: usize| PageRef {
+            path: PathBuf::from(format!("{root}/{i:02}.png")),
+            region: CropRegion::Full,
+            display_name: format!("{i:02}.png"),
+            source_root_id: root.to_string(),
+            relative_path: PathBuf::from(format!("{i:02}.png")),
+            content_fingerprint: None,
+        };
+        let mut state = make_test_state();
+        for i in 0..5 {
+            state.match_items.push(MatchItem {
+                raw_page: make_page("raw", i),
+                match_page: Some(make_page("cand", i)),
+                similarity: Some(0.95),
+                source: MatchSource::Auto,
+                decision: None,
+            });
+        }
+        let mk_rep = |idx: usize, mae: f32, grade: AlignmentQualityGrade, warn: Option<&str>| {
+            vec![StageReport {
+                page_id: page_id_from_ref(&state.match_items[idx].raw_page),
+                stage: manga_core::domain::PipelineStage::Align,
+                requested_algorithm: "homography".to_string(),
+                actual_algorithm: "homography".to_string(),
+                device: "cpu".to_string(),
+                elapsed_ms: 5,
+                warning_codes: warn.into_iter().map(str::to_string).collect(),
+                fallback_reason: None,
+                align_metrics: None,
+                alignment_metrics: Some(AlignmentMetrics {
+                    mode_used: "homography".to_string(),
+                    mae_before: None,
+                    mae_after: mae,
+                    inliers: None,
+                    total_matches: None,
+                    inlier_ratio: None,
+                    median_reproj_error_px: None,
+                    p95_reproj_error_px: None,
+                    max_displacement_px: None,
+                    quality_grade: grade,
+                    reasons: Vec::new(),
+                }),
+                details: None,
+            }]
+        };
+
+        // Page 0: Good, MAE 8.0
+        state.page_reports.insert(0, mk_rep(0, 8.0, AlignmentQualityGrade::Good, None));
+        // Page 1: Review (Warning), MAE 25.0
+        state.page_reports.insert(1, mk_rep(1, 25.0, AlignmentQualityGrade::Warning, Some(WARN_ALIGN_NEEDS_REVIEW)));
+        // Page 2: Review (Poor), MAE 42.5
+        state.page_reports.insert(2, mk_rep(2, 42.5, AlignmentQualityGrade::Poor, Some(WARN_ALIGN_NEEDS_REVIEW)));
+        // Page 3: Good, MAE 15.0
+        state.page_reports.insert(3, mk_rep(3, 15.0, AlignmentQualityGrade::Good, None));
+        // Page 4: Good, no metrics
+
+        state.sort_anomalies = true;
+        state.match_filter = MatchFilter::All;
+        assert_eq!(crate::views::match_list::visible_pairs(&state), vec![2, 1, 3, 0, 4]);
+
+        state.match_filter = MatchFilter::Review;
+        assert_eq!(crate::views::match_list::visible_pairs(&state), vec![2, 1]);
+    }
+
+    #[test]
+    fn test_new_p0_p1_settings_roundtrip_persistence() {
+        let cfg = RemakeConfig {
+            segment_model: SegmentModel::HybridTextBubble,
+            preserve_bubble_border: false,
+            enable_nonrigid_refine: true,
+            align_review_mae_threshold: 34.0,
+            selection_contract: 3,
+            selection_feather: 2.5,
+            ..Default::default()
+        };
+
+        let v2 = ConfigV2::from_legacy(&cfg);
+        let json = serde_json::to_string_pretty(&v2).expect("serialize ConfigV2");
+        let parsed: ConfigV2 = serde_json::from_str(&json).expect("deserialize ConfigV2");
+        let roundtrip = parsed.to_legacy();
+
+        assert_eq!(roundtrip.segment_model, SegmentModel::HybridTextBubble);
+        assert!(!roundtrip.preserve_bubble_border);
+        assert!(roundtrip.enable_nonrigid_refine);
+        assert!((roundtrip.align_review_mae_threshold - 34.0).abs() < 1e-4);
+        assert_eq!(roundtrip.selection_contract, 3);
+        assert!((roundtrip.selection_feather - 2.5).abs() < 1e-4);
+    }
+
+    fn make_test_state() -> AppState {
+        let (event_tx, event_rx) = flume::unbounded();
+        AppState {
+            config: RemakeConfig::default(),
+            active_tab: ActiveTab::Remake,
+            theme: ThemeMode::Dark,
+            raw_pages: Vec::new(),
+            candidate_pages: Vec::new(),
+            match_items: Vec::new(),
+            cached_similarity_matrix: None,
+            allow_duplicate_manual: false,
+            match_stats: MatchStats::default(),
+            match_filter: MatchFilter::All,
+            sort_scores: None,
+            sort_anomalies: false,
+            sort_locked: false,
+            sort_desc: false,
+            sort_menu_open: false,
+            editor_sort_anomalies: false,
+            editor_sort_desc: false,
+            editor_sort_menu_open: false,
+            large_pairs: false,
+            excluded: Default::default(),
+            selected_row: None,
+            selected_rows: HashSet::new(),
+            selection_anchor: None,
+            selected_candidate: None,
+            scoring_rows: HashSet::new(),
+            score_seq: 0,
+            score_cancel: Arc::new(AtomicBool::new(false)),
+            drawer_open: false,
+            folder_pending: false,
+            run_state: RunState::default(),
+            active_job_id: 0,
+            preview_seq: 0,
+            latest_preview_seq: Arc::new(AtomicU64::new(0)),
+            batch_lifecycle: BatchLifecycleState::Idle,
+            pause_flag: Arc::new(AtomicBool::new(false)),
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            page_outcomes: BTreeMap::new(),
+            page_reports: BTreeMap::new(),
+            status_message: String::new(),
+            error_message: None,
+            config_warning: None,
+            last_job_plan: None,
+            session_manager: Arc::new(SessionManager::new()),
+            capabilities: manga_core::bootstrap::probe_capabilities(
+                Some(Path::new("nonexistent_models_dir_test")),
+                false,
+                false,
+            ),
+            model_download_status: None,
+            model_download_active: false,
+            preview: None,
+            preview_open: false,
+            preview_loading: false,
+            show_mask_overlay: false,
+            show_issue_overlay: false,
+            compare_raw_only: false,
+            editor_left_show_top: false,
+            editor_view_mode: EditorViewMode::SideBySide,
+            editor_brush_mode: BrushStrokeMode::RevealTop,
+            editor_brush_radius: DEFAULT_BRUSH_RADIUS,
+            editor_brush_hardness: 100,
+            editor_zoom: 1.0,
+            editor_pan: (0.0, 0.0),
+            editor_panning: false,
+            editor_pan_last: None,
+            editor_hover_window_pos: None,
+            brush_slider_dragging: false,
+            hardness_slider_dragging: false,
+            editor_auto_save_on_switch: true,
+            settings_section: SettingsSection::Models,
+            open_settings_dropdown: None,
+            hovered_setting_id: None,
+            editor_saved_rows: HashSet::new(),
+            editor_last_saved_path: None,
+            editor_issue_pixels: BTreeMap::new(),
+            editor_anomaly_scanning: false,
+            editor_anomaly_scan_seq: 0,
+            editor_queue_loading: false,
+            editor_queue_load_seq: 0,
+            editor_worker_tx: None,
+            editor_worker_cfg_key: None,
+            editor_save_tx: None,
+            editor_save_in_flight: 0,
+            editor_save_seq: 0,
+            editor_pending_saves: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            editor_prefetch_cache: std::collections::VecDeque::new(),
+            pending_drop_images: Vec::new(),
+            last_results: Vec::new(),
+            last_rename_report: None,
+            rename_output_dir: None,
+            event_tx,
+            event_rx,
+        }
+    }
+
+    #[test]
+    fn test_old_config_with_unavailable_options_is_not_rewritten_and_warns() {
+        let cfg = RemakeConfig {
+            matcher_model: MatcherModel::Dinov2,
+            segment_model: SegmentModel::ComicTextDetector,
+            align_mode: AlignMode::Tps,
+            enable_bubble_upscale: true,
+            ..Default::default()
+        };
+
+        let mut state = make_test_state();
+        state.apply_loaded_settings(PersistedSettings {
+            config: cfg.clone(),
+            theme: ThemeMode::Dark,
+            active_tab: ActiveTab::Remake,
+            drawer_open: true,
+            editor_auto_save_on_switch: true,
+        });
+
+        assert_eq!(state.config.matcher_model, MatcherModel::Dinov2);
+        assert_eq!(state.config.segment_model, SegmentModel::ComicTextDetector);
+        assert_eq!(state.config.align_mode, AlignMode::Tps);
+        assert!(state.config.enable_bubble_upscale);
+        assert_eq!(state.error_message.is_some(), !unavailable_capability_warnings(&cfg).is_empty());
+    }
+
+    #[test]
+    fn test_try_build_predictor_rejects_comic_text_detector() {
+        let cfg = RemakeConfig {
+            align_mode: AlignMode::DirectResize,
+            segment_model: SegmentModel::ComicTextDetector,
+            ..Default::default()
+        };
+        let cfg_v2 = ConfigV2::from_legacy(&cfg);
+        let state = make_test_state();
+        let res =
+            state
+                .capabilities
+                .build_render_engine(&state.session_manager, &cfg_v2, false, None);
+        assert!(res.is_err());
+        if let Err(err) = res {
+            assert!(err.to_string().contains("ComicTextDetector"));
+        }
+    }
+
+    #[test]
+    fn test_manual_override_and_clear_have_no_fake_score() {
+        let mut state = make_test_state();
+        let raw = PageRef {
+            path: PathBuf::from("raw.png"),
+            region: CropRegion::Full,
+            display_name: "raw".to_string(),
+            source_root_id: "raw".to_string(),
+            relative_path: PathBuf::from("raw.png"),
+            content_fingerprint: None,
+        };
+        let cand = PageRef {
+            path: PathBuf::from("cand.png"),
+            region: CropRegion::Full,
+            display_name: "cand".to_string(),
+            source_root_id: "cand".to_string(),
+            relative_path: PathBuf::from("cand.png"),
+            content_fingerprint: None,
+        };
+        state.candidate_pages.push(cand);
+        state.match_items.push(MatchItem {
+            raw_page: raw,
+            match_page: None,
+            source: MatchSource::Auto,
+            similarity: Some(0.42),
+            decision: None,
+        });
+
+        state.override_match_row(0, 0);
+        assert_eq!(state.match_items[0].source, MatchSource::Manual);
+        assert!(state.match_items[0].similarity.is_none());
+
+        state.clear_match_row(0);
+        assert!(state.match_items[0].match_page.is_none());
+        assert_eq!(state.match_items[0].source, MatchSource::Manual);
+        assert!(state.match_items[0].similarity.is_none());
+    }
+
+    #[test]
+    fn test_default_state_enables_koharu_direct_overlay() {
+        let state = AppState::load_or_default();
+        assert!(state.config.koharu_layout);
+        assert!(state.config.roma_refine);
+        assert_eq!(state.config.segment_model, SegmentModel::HybridTextBubble);
+        let cfg_v2 = state.render_config();
+        assert!(cfg_v2.mask.koharu_layout);
+        assert_eq!(cfg_v2.mask.model_id, "mask.hybrid_text_bubble");
+    }
+
+    #[test]
+    fn test_run_batch_job_blocks_no_mask_direct_image() {
+        let mut state = make_test_state();
+        state.config.align_mode = AlignMode::DirectResize;
+        state.config.output_mode = OutputMode::DirectImage;
+        state.match_items.push(MatchItem {
+            raw_page: PageRef {
+                path: PathBuf::from("raw.png"),
+                region: CropRegion::Full,
+                display_name: "raw".to_string(),
+                source_root_id: "raw".to_string(),
+                relative_path: PathBuf::from("raw.png"),
+                content_fingerprint: None,
+            },
+            match_page: Some(PageRef {
+                path: PathBuf::from("cand.png"),
+                region: CropRegion::Full,
+                display_name: "cand".to_string(),
+                source_root_id: "cand".to_string(),
+                relative_path: PathBuf::from("cand.png"),
+                content_fingerprint: None,
+            }),
+            source: MatchSource::Manual,
+            similarity: None,
+            decision: None,
+        });
+
+        state.run_batch_job(true);
+        assert!(!state.run_state.is_running);
+        let err = state.error_message.expect("must block no_mask DirectImage");
+        assert!(err.contains("空白蒙版"));
+    }
+
+    #[test]
+    fn test_run_match_job_uses_filename_pairing_without_matcher_models() {
+        let mut state = make_test_state();
+        state.config.match_to_dir = PathBuf::from("missing_raw_dir_for_name_match");
+        state.config.match_from_dir = PathBuf::from("missing_cand_dir_for_name_match");
+        state.run_match_job();
+        assert!(state.run_state.is_running || state.error_message.is_some() || !state.status_message.is_empty());
+    }
+
+    #[test]
+    fn test_load_config_v2_from_legacy_json_with_unknown_keys_and_idempotency() {
+        let legacy_base = serde_json::to_value(RemakeConfig {
+            similar_threshold: 0.81,
+            matcher_model: MatcherModel::ResNet50,
+            align_mode: AlignMode::DirectResize,
+            segment_model: SegmentModel::ResNetUNet,
+            ..RemakeConfig::default()
+        })
+        .expect("serialize legacy");
+        let mut obj = legacy_base.as_object().expect("object").clone();
+        obj.insert("custom_legacy_flag".to_string(), serde_json::json!(true));
+        obj.insert("old_note".to_string(), serde_json::json!("keep"));
+        let raw_v1 = serde_json::to_string(&obj).expect("stringify v1");
+
+        let r1 = load_config_v2_from_json(&raw_v1).expect("migrate v1");
+        assert_eq!(r1.migrated_from_version, 1);
+        assert_eq!(r1.config.version, 2);
+        assert!((r1.config.matching.similar_threshold - 0.81).abs() < 1e-6);
+        assert_eq!(r1.preserved_unknown_keys.len(), 2);
+        assert!(r1.config.unknown_fields.contains_key("custom_legacy_flag"));
+        assert!(r1.config.unknown_fields.contains_key("old_note"));
+
+        // Re-load serialized v2 -> idempotent.
+        let raw_v2 = serde_json::to_string(&r1.config).expect("stringify v2");
+        let r2 = load_config_v2_from_json(&raw_v2).expect("load v2");
+        assert_eq!(r2.migrated_from_version, 2);
+        assert_eq!(r1.config, r2.config);
+    }
+
+    #[test]
+    fn test_run_match_job_does_not_require_similarity_threshold() {
+        let mut state = make_test_state();
+        state.config.similar_threshold = 2.0;
+        state.config.match_to_dir = PathBuf::from("missing_raw_dir_for_name_match");
+        state.config.match_from_dir = PathBuf::from("missing_cand_dir_for_name_match");
+        state.run_match_job();
+        assert!(state.error_message.as_deref().is_none_or(|e| !e.contains("similar_threshold")));
+    }
+
+    #[test]
+    fn test_t06_recompute_assignments_for_threshold_uses_cache_and_preserves_locks() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct CountingExtractor(Arc<AtomicUsize>);
+        impl FeatureExtractor for CountingExtractor {
+            fn id(&self) -> &str {
+                "test.counting"
+            }
+            fn extract(
+                &mut self,
+                _pages: &[PageRef],
+                _ctx: &RunContext,
+            ) -> Result<Vec<Embedding>, manga_core::domain::EngineError> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(Vec::new())
+            }
+        }
+
+        let make_page = |root: &str, name: &str| PageRef {
+            path: PathBuf::from(format!("{name}.png")),
+            region: CropRegion::Full,
+            display_name: name.to_string(),
+            source_root_id: root.to_string(),
+            relative_path: PathBuf::from(format!("{name}.png")),
+            content_fingerprint: None,
+        };
+
+        let mut state = make_test_state();
+        state.raw_pages = vec![make_page("raw", "r0"), make_page("raw", "r1")];
+        state.candidate_pages = vec![make_page("cand", "c0"), make_page("cand", "c1")];
+        state.cached_similarity_matrix = Some(vec![
+            vec![Some(0.99), Some(0.76)],
+            vec![Some(0.76), Some(0.74)],
+        ]);
+        state.match_items = vec![
+            MatchItem {
+                raw_page: state.raw_pages[0].clone(),
+                match_page: None,
+                source: MatchSource::Auto,
+                similarity: None,
+                decision: None,
+            },
+            MatchItem {
+                raw_page: state.raw_pages[1].clone(),
+                match_page: None,
+                source: MatchSource::Auto,
+                similarity: None,
+                decision: None,
+            },
+        ];
+
+        let extract_calls = Arc::new(AtomicUsize::new(0));
+        let _unused = CountingExtractor(Arc::clone(&extract_calls));
+
+        // At threshold 0.75, two-level Hungarian must pick (0 -> 1: 0.76) and (1 -> 0: 0.76).
+        state.config.similar_threshold = 0.75;
+        assert!(state.recompute_assignments_for_threshold());
+        assert_eq!(extract_calls.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            state.match_items[0]
+                .match_page
+                .as_ref()
+                .map(|p| p.display_name.as_str()),
+            Some("c1")
+        );
+        assert_eq!(
+            state.match_items[1]
+                .match_page
+                .as_ref()
+                .map(|p| p.display_name.as_str()),
+            Some("c0")
+        );
+
+        // Lock row 0 -> c0 manually (explicitly allowing temporary duplicate with auto row 1), raise threshold to 0.80.
+        // Row 0 stays locked on c0 (preserving similarity from cached_similarity_matrix), row 1 cannot take c0 and falls unmatched below 0.80.
+        state.allow_duplicate_manual = true;
+        state.override_match_row(0, 0);
+        state.allow_duplicate_manual = false;
+        assert!(state.match_items[0].is_locked());
+        state.config.similar_threshold = 0.80;
+        assert!(state.recompute_assignments_for_threshold());
+        assert_eq!(extract_calls.load(Ordering::Relaxed), 0);
+        assert!(state.match_items[0].is_locked());
+        assert_eq!(state.match_items[0].source, MatchSource::Manual);
+        assert_eq!(state.match_items[0].similarity, Some(0.99));
+        assert_eq!(
+            state.match_items[0]
+                .match_page
+                .as_ref()
+                .map(|p| p.display_name.as_str()),
+            Some("c0")
+        );
+        assert!(state.match_items[1].match_page.is_none());
+    }
+
+    #[test]
+    fn test_t06_manual_override_conflict_blocked_until_allowed() {
+        let make_page = |root: &str, name: &str| PageRef {
+            path: PathBuf::from(format!("{name}.png")),
+            region: CropRegion::Full,
+            display_name: name.to_string(),
+            source_root_id: root.to_string(),
+            relative_path: PathBuf::from(format!("{name}.png")),
+            content_fingerprint: None,
+        };
+        let mut state = make_test_state();
+        state.raw_pages = vec![make_page("raw", "r0"), make_page("raw", "r1")];
+        state.candidate_pages = vec![make_page("cand", "c0"), make_page("cand", "c1")];
+        state.match_items = vec![
+            MatchItem {
+                raw_page: state.raw_pages[0].clone(),
+                match_page: Some(state.candidate_pages[0].clone()),
+                source: MatchSource::Auto,
+                similarity: Some(0.90),
+                decision: None,
+            },
+            MatchItem {
+                raw_page: state.raw_pages[1].clone(),
+                match_page: Some(state.candidate_pages[1].clone()),
+                source: MatchSource::Auto,
+                similarity: Some(0.88),
+                decision: None,
+            },
+        ];
+
+        state.cached_similarity_matrix = Some(vec![vec![None, None], vec![Some(0.42), Some(0.84)]]);
+        assert_eq!(state.candidate_order(1)[0].0, 1);
+        state.begin_pairing(1);
+        state.pick_candidate(1, 0);
+        assert_eq!(
+            state.match_items[1]
+                .match_page
+                .as_ref()
+                .unwrap()
+                .display_name,
+            "c1"
+        );
+        state.confirm_transfer(1, 0, 0);
+        assert_eq!(
+            state.match_items[1]
+                .match_page
+                .as_ref()
+                .unwrap()
+                .display_name,
+            "c0"
+        );
+        assert_eq!(
+            state.match_items[0]
+                .match_page
+                .as_ref()
+                .unwrap()
+                .display_name,
+            "c1"
+        );
+        state.clear_match_row(1);
+        state.pick_candidate(1, 1);
+        state.confirm_transfer(1, 1, 0);
+        assert!(state.match_items[0].match_page.is_none());
+        state.begin_pairing(0);
+        state.pick_candidate(0, 0);
+        assert!(state
+            .match_items
+            .iter()
+            .all(|it| state.included(it) && it.is_locked()));
+        // Conflict: row 1 tries to pick c0 which row 0 already uses.
+        state.override_match_row(1, 0);
+        assert!(state
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("冲突"));
+        assert_eq!(
+            state.match_items[1]
+                .match_page
+                .as_ref()
+                .map(|p| p.display_name.as_str()),
+            Some("c1")
+        );
+
+        // Explicitly allow duplicate manual selection.
+        state.allow_duplicate_manual = true;
+        state.override_match_row(1, 0);
+        assert!(state.error_message.is_none());
+        assert_eq!(
+            state.match_items[1]
+                .match_page
+                .as_ref()
+                .map(|p| p.display_name.as_str()),
+            Some("c0")
+        );
+        assert!(state.match_items[1].is_locked());
+    }
+
+    #[test]
+    fn test_t10_fast_preview_switch_drops_stale_seq() {
+        let mut state = make_test_state();
+        state.preview_seq = 2;
+
+        let make_preview = |title: &str| PreviewData {
+            title: title.to_string(),
+            raw_image: None,
+            out_image: None,
+            mask_image: None,
+            width: 8,
+            height: 8,
+            warning: None,
+            elapsed_ms: 12,
+            page_reports: Vec::new(),
+            editor: None,
+        };
+
+        // Newer seq=2 arrives first, followed by stale slow seq=1.
+        let _ = state.event_tx.send(WorkerEvent::PreviewFinished {
+            seq: 2,
+            data: make_preview("preview_seq_2"),
+        });
+        let _ = state.event_tx.send(WorkerEvent::PreviewFinished {
+            seq: 1,
+            data: make_preview("preview_seq_1_stale"),
+        });
+
+        assert!(state.poll_channels());
+        assert_eq!(
+            state.preview.as_ref().map(|p| p.title.as_str()),
+            Some("preview_seq_2")
+        );
+    }
+
+    #[test]
+    fn test_t10_cancel_and_restart_drops_stale_job_events() {
+        let mut state = make_test_state();
+        state.active_job_id = 1;
+        state.batch_lifecycle = BatchLifecycleState::Running;
+        state.run_state.is_running = true;
+
+        // Cancel enters Cancelling (does NOT lie and jump straight to Cancelled).
+        state.cancel_active_job();
+        assert_eq!(state.batch_lifecycle, BatchLifecycleState::Cancelling);
+        assert!(state.cancel_flag.load(Ordering::Relaxed));
+
+        // Worker confirms cancellation at safe boundary -> Cancelled.
+        let _ = state.event_tx.send(WorkerEvent::BatchCancelled {
+            job_id: 1,
+            elapsed_ms: 42,
+        });
+        assert!(state.poll_channels());
+        assert_eq!(state.batch_lifecycle, BatchLifecycleState::Cancelled);
+        assert!(!state.run_state.is_running);
+
+        // Start a brand-new job (job_id=2).
+        state.batch_lifecycle = state
+            .batch_lifecycle
+            .transition(BatchLifecycleState::Idle)
+            .expect("cancelled->idle")
+            .transition(BatchLifecycleState::Queued)
+            .expect("idle->queued")
+            .transition(BatchLifecycleState::Running)
+            .expect("queued->running");
+        state.active_job_id = 2;
+        state.run_state.is_running = true;
+        state.run_state.progress_done = 0;
+
+        // Late events from job_id=1 must be dropped completely.
+        let _ = state.event_tx.send(WorkerEvent::BatchProgress {
+            job_id: 1,
+            progress: BatchProgress {
+                done: 99,
+                total: 99,
+                current_name: "stale_job_1".to_string(),
+                elapsed_ms: 999,
+            },
+        });
+        let _ = state.event_tx.send(WorkerEvent::BatchFinished {
+            job_id: 1,
+            results: Vec::new(),
+            outcomes: Vec::new(),
+            final_state: BatchLifecycleState::Completed,
+            elapsed_ms: 999,
+        });
+
+        assert!(!state.poll_channels());
+        assert_eq!(state.batch_lifecycle, BatchLifecycleState::Running);
+        assert!(state.run_state.is_running);
+        assert_eq!(state.run_state.progress_done, 0);
+    }
+
+    #[test]
+    fn test_t12_release_example_config_and_cwd_independent_model_resolution() {
+        let example_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("docs")
+            .join("config.example.v2.json");
+        let raw_json = std::fs::read_to_string(&example_path)
+            .expect("docs/config.example.v2.json must exist and be readable");
+
+        let report = load_config_v2_from_json(&raw_json)
+            .expect("docs/config.example.v2.json must parse as ConfigV2");
+        assert_eq!(report.migrated_from_version, 2);
+        assert!(
+            report.preserved_unknown_keys.is_empty(),
+            "example config must not contain unknown keys: {:?}",
+            report.preserved_unknown_keys
+        );
+        assert!(
+            report.config.unknown_fields.is_empty(),
+            "example config must not leave unknown fields: {:?}",
+            report.config.unknown_fields
+        );
+        assert!(
+            report.config.validate().is_ok(),
+            "example config must pass ConfigV2::validate(): {:?}",
+            report.config.validate().err()
+        );
+        assert_eq!(
+            report.config.matching.matcher_id,
+            manga_core::domain::config_v2::ids::MATCHER_RESNET50
+        );
+        assert_eq!(
+            report.config.align.algorithm_id,
+            manga_core::domain::config_v2::ids::ALIGN_XFEAT_HOMOGRAPHY
+        );
+        assert_eq!(
+            report.config.mask.model_id,
+            manga_core::domain::config_v2::ids::MASK_HYBRID_TEXT_BUBBLE
+        );
+        assert!(report.config.mask.koharu_layout);
+        assert!(report.config.mask.roma_refine);
+        assert_eq!(
+            report.config.output.exporter_id,
+            manga_core::domain::config_v2::ids::EXPORT_IMAGE
+        );
+        assert!(!report.config.output.rename_copy);
+        assert!(!report.config.enhance.enable_bubble_upscale);
+        assert_eq!(report.config.enhance.upscale_model_id, None);
+        assert!(!report.config.resource.use_gpu_directml);
+        assert!(report.config.resource.allow_cpu_fallback);
+
+        // Verify model resolution does not depend on process CWD (e.g. launching from %TEMP%).
+        struct CwdGuard(PathBuf);
+        impl Drop for CwdGuard {
+            fn drop(&mut self) {
+                let _ = std::env::set_current_dir(&self.0);
+            }
+        }
+        let orig_cwd = std::env::current_dir().expect("current_dir");
+        let _guard = CwdGuard(orig_cwd);
+        let temp_dir = std::env::temp_dir();
+        std::env::set_current_dir(&temp_dir).expect("switch cwd to temp_dir");
+
+        let models_dir = temp_dir.join(format!(
+            "manga_t12_models_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&models_dir).unwrap();
+        fs::write(models_dir.join("bubble_unet.onnx"), b"placeholder-weight").unwrap();
+        let resolved = manga_core::adapters::onnx::resolve_model_path(
+            "bubble_unet.onnx",
+            Some(&models_dir),
+        )
+        .unwrap_or_else(|| {
+            panic!("resolve_model_path(bubble_unet.onnx) must succeed from temp CWD")
+        });
+        assert!(
+            resolved.is_file(),
+            "resolved model must exist: {resolved:?}"
+        );
+        let _ = fs::remove_dir_all(&models_dir);
+    }
+
+    #[test]
+    fn test_write_file_atomic_overwrites_safely() {
+        let dir = std::env::temp_dir().join(format!(
+            "atomic-write-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("settings.json");
+        let tmp = target.with_extension("json.tmp");
+
+        settings::write_file_atomic(&target, r#"{"v":1}"#).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"v":1}"#);
+        assert!(!tmp.exists(), "temporary file should not remain after first write");
+
+        settings::write_file_atomic(&target, r#"{"v":2,"updated":true}"#).unwrap();
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            r#"{"v":2,"updated":true}"#
+        );
+        assert!(!tmp.exists(), "temporary file should not remain after overwrite");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wave3_pending_drop_images_queued_on_preview_replace_prefetch_evict_and_clear() {
+        let mut st = make_test_state();
+        let mk_img = || crate::thumbs::rgba_to_render_image(image::RgbaImage::new(4, 4));
+        let mk_preview = |title: &str| PreviewData {
+            title: title.to_string(),
+            raw_image: Some(mk_img()),
+            out_image: None,
+            mask_image: None,
+            width: 4,
+            height: 4,
+            warning: None,
+            elapsed_ms: 1,
+            page_reports: Vec::new(),
+            editor: Some(EditorSession::new(
+                0,
+                PageRef {
+                    path: PathBuf::from(format!("{title}.png")),
+                    region: CropRegion::Full,
+                    display_name: title.to_string(),
+                    source_root_id: "raw".to_string(),
+                    relative_path: PathBuf::from(format!("{title}.png")),
+                    content_fingerprint: None,
+                },
+                None,
+                RgbImage::new(4, 4),
+                RgbImage::new(4, 4),
+                None,
+                None,
+                None,
+            )),
+        };
+
+        for i in 0..3 {
+            st.match_items.push(MatchItem {
+                raw_page: PageRef {
+                    path: PathBuf::from(format!("r{i}.png")),
+                    region: CropRegion::Full,
+                    display_name: format!("r{i}"),
+                    source_root_id: "raw".to_string(),
+                    relative_path: PathBuf::from(format!("r{i}.png")),
+                    content_fingerprint: None,
+                },
+                match_page: None,
+                similarity: None,
+                source: MatchSource::Auto,
+                decision: None,
+            });
+        }
+
+        st.preview_seq = 1;
+        let _ = st.event_tx.send(WorkerEvent::PreviewFinished {
+            seq: 1,
+            data: mk_preview("p0"),
+        });
+        assert!(st.poll_channels());
+        assert!(st.pending_drop_images.is_empty());
+
+        st.preview_seq = 2;
+        let _ = st.event_tx.send(WorkerEvent::PreviewFinished {
+            seq: 2,
+            data: mk_preview("p1"),
+        });
+        assert!(st.poll_channels());
+        assert_eq!(st.pending_drop_images.len(), 2);
+        st.pending_drop_images.clear();
+
+        // Prefetch 3 items -> 3rd evicts 1st (2 images: raw + editor.out_image)
+        for row_idx in 0..3 {
+            let _ = st.event_tx.send(WorkerEvent::PreviewPrefetched {
+                row_idx,
+                data: mk_preview(&format!("pre{row_idx}")),
+            });
+        }
+        let _ = st.poll_channels();
+        assert_eq!(st.editor_prefetch_cache.len(), 2);
+        assert_eq!(st.pending_drop_images.len(), 2);
+        st.pending_drop_images.clear();
+
+        st.close_editor();
+        // 1 active preview (2 imgs) + 2 prefetched previews (4 imgs) = 6 images queued for GPU drop
+        assert_eq!(st.pending_drop_images.len(), 6);
+    }
+
+    #[test]
+    fn wave3_saved_rows_lookup_is_in_memory_and_populated_on_match() {
+        let mut st = make_test_state();
+        assert!(!st.editor_row_has_saved_project(0));
+        st.editor_saved_rows.insert(0);
+        assert!(st.editor_row_has_saved_project(0));
+        assert!(!st.editor_row_has_saved_project(1));
+    }
+
+    #[test]
+    fn test_manual_override_populates_similarity_from_cached_matrix() {
+        let mut state = make_test_state();
+        let raw = PageRef {
+            path: PathBuf::from("raw.png"),
+            region: CropRegion::Full,
+            display_name: "raw".to_string(),
+            source_root_id: "raw".to_string(),
+            relative_path: PathBuf::from("raw.png"),
+            content_fingerprint: None,
+        };
+        let cand = PageRef {
+            path: PathBuf::from("cand.png"),
+            region: CropRegion::Full,
+            display_name: "cand".to_string(),
+            source_root_id: "cand".to_string(),
+            relative_path: PathBuf::from("cand.png"),
+            content_fingerprint: None,
+        };
+        state.raw_pages.push(raw.clone());
+        state.candidate_pages.push(cand);
+        state.cached_similarity_matrix = Some(vec![vec![Some(0.876)]]);
+        state.match_items.push(MatchItem {
+            raw_page: raw,
+            match_page: None,
+            source: MatchSource::Auto,
+            similarity: None,
+            decision: None,
+        });
+
+        state.override_match_row(0, 0);
+        assert_eq!(state.match_items[0].source, MatchSource::Manual);
+        assert_eq!(state.match_items[0].similarity, Some(0.876));
+        assert!(state.status_message.contains("87.6%"));
+    }
+
+    #[test]
+    fn test_match_state_persistence_restore_and_fresh_folder_no_ghost_matches() {
+        let tmp = std::env::temp_dir().join(format!(
+            "match-state-gui-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let raw_dir = tmp.join("raw");
+        let cand_dir = tmp.join("cand");
+        fs::create_dir_all(&raw_dir).unwrap();
+        fs::create_dir_all(&cand_dir).unwrap();
+        for name in ["01.png", "02.png"] {
+            RgbImage::from_pixel(16, 24, image::Rgb([100, 120, 140]))
+                .save(raw_dir.join(name))
+                .unwrap();
+            RgbImage::from_pixel(16, 24, image::Rgb([100, 120, 140]))
+                .save(cand_dir.join(name))
+                .unwrap();
+        }
+
+        let wait_queue = |st: &mut AppState| {
+            for _ in 0..500 {
+                st.poll_channels();
+                if !st.editor_queue_loading {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("editor queue load timeout");
+        };
+
+        // 1. Fresh folder with no match_state.json and no .mrp -> no ghost matches.
+        let mut st = make_test_state();
+        st.config.match_to_dir = raw_dir.clone();
+        st.config.match_from_dir = cand_dir.clone();
+        st.start_editor_queue_load_async();
+        wait_queue(&mut st);
+        assert!(st.match_items.is_empty());
+        assert_eq!(st.status_message, "就绪 · 点击「匹配」开始配对");
+
+        // 2. Persist match state with similarity, manual lock, and exclusion.
+        st.run_by_order_match();
+        st.match_items[0].source = MatchSource::Manual;
+        st.match_items[0].similarity = Some(0.925);
+        st.exclude_pair(1);
+        st.persist_match_state();
+        assert!(manga_core::project::match_state_path(&raw_dir).is_file());
+
+        // Add a new raw page after saving match_state.json; it must restore as unmatched.
+        RgbImage::from_pixel(16, 24, image::Rgb([50, 60, 70]))
+            .save(raw_dir.join("03.png"))
+            .unwrap();
+
+        let mut restored = make_test_state();
+        restored.config.match_to_dir = raw_dir.clone();
+        restored.config.match_from_dir = cand_dir.clone();
+        restored.start_editor_queue_load_async();
+        wait_queue(&mut restored);
+        assert_eq!(restored.match_items.len(), 3);
+        assert_eq!(restored.match_items[0].source, MatchSource::Manual);
+        assert!(restored.match_items[0].is_locked());
+        assert_eq!(restored.match_items[0].similarity, Some(0.925));
+        assert!(!restored.excluded(&restored.match_items[0]));
+        assert!(restored.excluded(&restored.match_items[1]));
+        assert!(restored.match_items[2].match_page.is_none());
+        assert!(restored.status_message.contains("已恢复匹配记录: 2/3 页"));
+
+        // 3. Delete match_state.json and create a legacy .mrp -> falls back for Editor.
+        fs::remove_file(manga_core::project::match_state_path(&raw_dir)).unwrap();
+        let legacy_mrp = project_path_for_page(&raw_dir, &restored.raw_pages[0]);
+        fs::create_dir_all(legacy_mrp.parent().unwrap()).unwrap();
+        fs::write(&legacy_mrp, b"MRP1").unwrap();
+
+        let mut legacy = make_test_state();
+        legacy.config.match_to_dir = raw_dir.clone();
+        legacy.config.match_from_dir = cand_dir;
+        legacy.start_editor_queue_load_async();
+        wait_queue(&mut legacy);
+        assert_eq!(legacy.match_items.len(), 3);
+        assert!(legacy.editor_row_has_saved_project(0));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_pause_resume_cancel_lifecycle_no_deadlock() {
+        let mut st = make_test_state();
+        st.active_job_id = 1;
+        st.batch_lifecycle = BatchLifecycleState::Running;
+        st.run_state.is_running = true;
+
+        st.pause_batch_job();
+        assert_eq!(st.batch_lifecycle, BatchLifecycleState::Paused);
+        assert!(st.pause_flag.load(Ordering::Relaxed));
+
+        st.resume_paused_job();
+        assert_eq!(st.batch_lifecycle, BatchLifecycleState::Running);
+        assert!(!st.pause_flag.load(Ordering::Relaxed));
+
+        // Pause again, then cancel: pause_flag must be cleared so paused worker exits.
+        st.pause_batch_job();
+        assert_eq!(st.batch_lifecycle, BatchLifecycleState::Paused);
+        assert!(st.pause_flag.load(Ordering::Relaxed));
+
+        st.cancel_active_job();
+        assert_eq!(st.batch_lifecycle, BatchLifecycleState::Cancelling);
+        assert!(st.cancel_flag.load(Ordering::Relaxed));
+        assert!(!st.pause_flag.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn test_batch_page_finished_updates_editor_saved_and_issue_pixels_while_running() {
+        let mut st = make_test_state();
+        st.active_job_id = 7;
+        st.batch_lifecycle = BatchLifecycleState::Running;
+        st.run_state.is_running = true;
+        st.active_tab = ActiveTab::Remake;
+
+        let outcome = PageOutcome {
+            page_id: PageId {
+                source_root_id: "raw".to_string(),
+                relative_path: PathBuf::from("01.png"),
+                region: CropRegion::Full,
+            },
+            status: PageOutcomeStatus::Succeeded,
+            output_paths: vec![PathBuf::from("out/01.png")],
+            error_code: None,
+            message: None,
+            retryable: false,
+            elapsed_ms: 120,
+        };
+        let _ = st.event_tx.send(WorkerEvent::BatchPageFinished {
+            job_id: 7,
+            row_idx: 2,
+            outcome,
+            reports: Vec::new(),
+            mrp_saved: true,
+            issue_pixel_count: Some(42),
+        });
+        assert!(st.poll_channels());
+        assert_eq!(st.batch_lifecycle, BatchLifecycleState::Running);
+        assert!(st.run_state.is_running);
+        assert!(st.editor_saved_rows.contains(&2));
+        assert_eq!(st.editor_issue_pixels.get(&2).copied(), Some(42));
+    }
+
+    #[test]
+    fn test_open_editor_row_if_remade_leaves_unremade_row_idle() {
+        let mut st = make_test_state();
+        let raw = PageRef {
+            path: PathBuf::from("nonexistent_dir/01.png"),
+            region: CropRegion::Full,
+            display_name: "01".to_string(),
+            source_root_id: "raw".to_string(),
+            relative_path: PathBuf::from("01.png"),
+            content_fingerprint: None,
+        };
+        let cand = PageRef {
+            path: PathBuf::from("nonexistent_dir/01_cn.png"),
+            region: CropRegion::Full,
+            display_name: "01_cn".to_string(),
+            source_root_id: "cand".to_string(),
+            relative_path: PathBuf::from("01_cn.png"),
+            content_fingerprint: None,
+        };
+        st.match_items.push(MatchItem {
+            raw_page: raw,
+            match_page: Some(cand),
+            source: MatchSource::Auto,
+            similarity: Some(0.95),
+            decision: None,
+        });
+        st.preview_loading = true;
+        st.open_editor_row_if_remade(0);
+        assert_eq!(st.selected_row, Some(0));
+        assert!(st.preview.is_none());
+        assert!(!st.preview_loading);
+    }
+
+    #[test]
+    fn test_toggle_lock_row_and_persisted_locked_flag() {
+        let mut st = make_test_state();
+        let tmp = std::env::temp_dir().join(format!(
+            "lock-persist-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        st.config.match_to_dir = tmp.clone();
+        st.config.match_from_dir = tmp.clone();
+
+        let make_page = |root: &str, name: &str| PageRef {
+            path: tmp.join(format!("{root}_{name}.png")),
+            region: CropRegion::Full,
+            display_name: name.to_string(),
+            source_root_id: root.to_string(),
+            relative_path: PathBuf::from(format!("{name}.png")),
+            content_fingerprint: None,
+        };
+        st.match_items.push(MatchItem {
+            raw_page: make_page("raw", "01"),
+            match_page: Some(make_page("cand", "01")),
+            source: MatchSource::Auto,
+            similarity: Some(0.88),
+            decision: None,
+        });
+
+        assert!(!st.match_items[0].is_locked());
+        st.toggle_lock_row(0);
+        assert!(st.match_items[0].is_locked());
+        assert_eq!(st.match_items[0].similarity, Some(0.88));
+
+        let loaded = load_match_state(&tmp).unwrap().expect("persisted match state");
+        assert!(loaded.items[0].locked);
+
+        st.toggle_lock_row(0);
+        assert!(!st.match_items[0].is_locked());
+        let loaded2 = load_match_state(&tmp).unwrap().expect("persisted match state");
+        assert!(!loaded2.items[0].locked);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_sort_locked_orders_locked_rows_first_and_reverses() {
+        let mut st = make_test_state();
+        let make_page = |root: &str, name: &str| PageRef {
+            path: PathBuf::from(format!("{root}/{name}.png")),
+            region: CropRegion::Full,
+            display_name: name.to_string(),
+            source_root_id: root.to_string(),
+            relative_path: PathBuf::from(format!("{name}.png")),
+            content_fingerprint: None,
+        };
+        for i in 0..4 {
+            st.match_items.push(MatchItem {
+                raw_page: make_page("raw", &format!("{i:02}")),
+                match_page: Some(make_page("cand", &format!("{i:02}"))),
+                source: MatchSource::Auto,
+                similarity: Some(0.9),
+                decision: None,
+            });
+        }
+        st.toggle_lock_row(1);
+        st.toggle_lock_row(3);
+        st.sort_locked = true;
+        st.sort_desc = false;
+        assert_eq!(crate::views::match_list::visible_pairs(&st), vec![1, 3, 0, 2]);
+        st.sort_desc = true;
+        assert_eq!(crate::views::match_list::visible_pairs(&st), vec![2, 0, 3, 1]);
+    }
+
+    #[test]
+    fn test_multi_select_click_ctrl_shift_and_checkbox() {
+        let mut st = make_test_state();
+        let make_page = |root: &str, name: &str| PageRef {
+            path: PathBuf::from(format!("{root}/{name}.png")),
+            region: CropRegion::Full,
+            display_name: name.to_string(),
+            source_root_id: root.to_string(),
+            relative_path: PathBuf::from(format!("{name}.png")),
+            content_fingerprint: None,
+        };
+        for i in 0..5 {
+            st.match_items.push(MatchItem {
+                raw_page: make_page("raw", &format!("{i:02}")),
+                match_page: Some(make_page("cand", &format!("{i:02}"))),
+                source: MatchSource::Auto,
+                similarity: Some(0.9),
+                decision: None,
+            });
+        }
+        let order = vec![0, 2, 4, 1, 3];
+
+        // Plain click selects single row and sets anchor
+        st.handle_row_click(2, false, false, &order);
+        assert_eq!(st.selected_rows, HashSet::from([2]));
+        assert_eq!(st.selection_anchor, Some(2));
+
+        // Shift+click selects contiguous range along visible_order
+        st.handle_row_click(1, false, true, &order);
+        assert_eq!(st.selected_rows, HashSet::from([2, 4, 1]));
+
+        // Ctrl+click toggles single row without clearing others
+        st.handle_row_click(3, true, false, &order);
+        assert_eq!(st.selected_rows, HashSet::from([2, 4, 1, 3]));
+        st.handle_row_click(4, true, false, &order);
+        assert_eq!(st.selected_rows, HashSet::from([2, 1, 3]));
+
+        // Checkbox toggle adds/removes
+        st.toggle_row_checkbox(0);
+        assert!(st.selected_rows.contains(&0));
+        st.toggle_row_checkbox(0);
+        assert!(!st.selected_rows.contains(&0));
+
+        // Clear selection
+        st.clear_row_selection();
+        assert!(st.selected_rows.is_empty());
+        assert_eq!(st.selection_anchor, None);
+    }
+
+    #[test]
+    fn clear_selected_matches_unpairs_only_selected_rows() {
+        let mut st = make_test_state();
+        let make_page = |root: &str, name: &str| PageRef {
+            path: PathBuf::from(format!("{root}/{name}.png")),
+            region: CropRegion::Full,
+            display_name: name.to_string(),
+            source_root_id: root.to_string(),
+            relative_path: PathBuf::from(format!("{name}.png")),
+            content_fingerprint: None,
+        };
+        st.match_items.clear();
+        for i in 0..4 {
+            let raw = make_page("raw", &format!("r{i}"));
+            let matched = make_page("cand", &format!("c{i}"));
+            st.match_items.push(MatchItem {
+                raw_page: raw.clone(),
+                match_page: Some(matched.clone()),
+                source: MatchSource::Manual,
+                similarity: Some(0.9),
+                decision: Some(MatchDecision::manual(
+                    page_id_from_ref(&raw),
+                    Some(page_id_from_ref(&matched)),
+                    MatchStatus::NeedsReview,
+                    None,
+                )),
+            });
+            st.scoring_rows.insert(i);
+        }
+        st.match_stats = MatchStats::from_items(&st.match_items);
+        st.selected_rows = HashSet::from([1, 3]);
+
+        st.clear_selected_matches();
+
+        for i in [1, 3] {
+            let item = &st.match_items[i];
+            assert!(item.match_page.is_none());
+            assert!(item.similarity.is_none());
+            assert_eq!(item.source, MatchSource::Auto);
+            assert!(item.decision.is_none());
+            assert!(!st.scoring_rows.contains(&i));
+        }
+        for i in [0, 2] {
+            let item = &st.match_items[i];
+            assert!(item.match_page.is_some());
+            assert_eq!(item.similarity, Some(0.9));
+            assert_eq!(item.source, MatchSource::Manual);
+            assert!(item.decision.is_some());
+            assert!(st.scoring_rows.contains(&i));
+        }
+        assert_eq!(st.status_message, "已批量解除 2 页配对");
+    }

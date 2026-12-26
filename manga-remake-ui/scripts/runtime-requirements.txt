@@ -1,0 +1,10 @@
+# Managed inference runtime for Koharu Layout HighRes and RoMa V2.
+# The app installs these into its own virtualenv on first launch.
+torch>=2.2
+torchvision>=0.17
+rfdetr
+safetensors
+opencv-python-headless
+numpy
+einops
+rich
